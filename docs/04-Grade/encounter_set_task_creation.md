@@ -250,3 +250,7 @@ To verify pre-verification Wadhwani inference:
 3. Confirm clinical images are taskable, visible to graders, and not marked ungradable.
 4. Check `grading_tasks` where `task_source = encounter_set_ai_inference` and `encounter_set_image_id` is not null.
 5. Check `ai_inference_runs.request_manifest_json` for the curated non-PII metadata sent with the image.
+
+## Background verification
+
+The EncounterSet browser queues date/month verification through the [background verification API](../API/encounter-set-verification/README.md). Individual and background verification share the domain rules in `encounter_sets/verification/`; grading task creation lives in `task_service.py`. Background jobs mark images and finalize each encounter atomically, record the initiating verifier, retain per-encounter validation errors, and do not enqueue WAI inference. Progress continues after closing the browser.

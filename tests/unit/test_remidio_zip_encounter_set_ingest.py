@@ -7,7 +7,7 @@ import zipfile
 from PIL import Image
 
 from models import EncounterSetAttachment, EncounterSetImage, GradingTask, PatientEncounters, Project
-from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 from zip_processor import ingest_remidio_zip_as_encounter_set
 
 

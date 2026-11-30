@@ -19,6 +19,7 @@ def _import_all():
     from . import package_update_tasks  # noqa: F401
     from . import mv_tasks  # noqa: F401
     from . import wadhwani_tasks  # noqa: F401
+    from . import verification_tasks  # noqa: F401
     from . import remidio_tasks  # noqa: F401
     from . import iitk_tasks  # noqa: F401
 
@@ -35,6 +36,7 @@ def _import_general():
     from . import package_update_tasks  # noqa: F401
     from . import mv_tasks  # noqa: F401
     from . import wadhwani_tasks  # noqa: F401
+    from . import verification_tasks  # noqa: F401
     from . import remidio_tasks  # noqa: F401
     from . import iitk_tasks  # noqa: F401
 

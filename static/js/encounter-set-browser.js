@@ -4,13 +4,8 @@
   const TERMINAL_STATUSES = new Set(['completed', 'completed_no_reports_detected', 'failed']);
   const pollers = new WeakMap();
   let projectPoller = null;
-  let bulkVerificationRunning = false;
-
-  window.addEventListener('beforeunload', function (event) {
-    if (!bulkVerificationRunning) return;
-    event.preventDefault();
-    event.returnValue = '';
-  });
+  let verificationPoller = null;
+  let verificationSubmitting = false;
 
   function verificationToast(message, hasFailures) {
     const container = document.getElementById('flash-toasts');
@@ -452,86 +447,103 @@
     }
   });
 
+  function verificationButtons(disabled) {
+    document.querySelectorAll('[data-date-verify-all]').forEach(function (button) {
+      if (!button.dataset.originalDisabled) button.dataset.originalDisabled = button.disabled ? '1' : '0';
+      button.disabled = disabled || button.dataset.originalDisabled === '1';
+    });
+  }
+
+  async function verificationJson(url, options) {
+    const response = await fetch(url, Object.assign({credentials: 'same-origin', headers: {'Accept': 'application/json'}}, options || {}));
+    const payload = await response.json().catch(function () { return {}; });
+    if (!response.ok || payload.success === false || !Object.prototype.hasOwnProperty.call(payload, 'job')) {
+      throw new Error(payload.message || 'Could not load verification job. Sign in again if your session expired.');
+    }
+    return payload.job;
+  }
+
+  function showVerificationJob(job, status) {
+    const active = job.status === 'queued' || job.status === 'processing';
+    verificationButtons(active);
+    status.className = 'small ' + (job.failed ? 'text-warning' : active ? 'text-primary' : 'text-success');
+    status.replaceChildren();
+    const summary = document.createElement('div');
+    summary.textContent = 'Verification ' + job.status.replace('_', ' ') + ': ' + job.verified + ' verified, ' + job.skipped + ' already verified/excluded, ' + job.failed + ' need attention; ' + (job.queued + job.processing) + ' remaining of ' + job.total + '.' + (active ? ' You may close this page; processing continues in the background.' : ' Reload to refresh encounter badges.');
+    status.appendChild(summary);
+    (job.dates || []).forEach(function (day) {
+      const row = document.createElement('div');
+      row.textContent = day.date + ': ' + day.verified + ' verified, ' + day.skipped + ' skipped, ' + day.failed + ' need attention, ' + (day.queued + day.processing) + ' remaining.';
+      status.appendChild(row);
+    });
+    if (job.errors && job.errors.length) {
+      const details = document.createElement('details');
+      const label = document.createElement('summary');
+      label.textContent = 'Show encounters needing attention (' + job.errors.length + ')';
+      details.appendChild(label);
+      job.errors.forEach(function (error) {
+        const row = document.createElement('div');
+        row.textContent = error.date + ' · ' + error.encounter_uuid + ': ' + error.message;
+        details.appendChild(row);
+      });
+      status.appendChild(details);
+    }
+    return active;
+  }
+
+  async function pollVerification(url, status) {
+    if (!status.isConnected) return;
+    try {
+      const job = await verificationJson(url);
+      if (!status.isConnected) return;
+      const active = showVerificationJob(job, status);
+      if (active) verificationPoller = window.setTimeout(function () { pollVerification(job.status_url, status); }, 2000);
+      else verificationToast('Verification finished: ' + job.verified + ' verified, ' + job.failed + ' need attention.', job.failed > 0);
+    } catch (error) {
+      status.className = 'small text-warning';
+      status.textContent = error.message + ' The background job is independent of this page; reload to reconnect.';
+      verificationButtons(false);
+    }
+  }
+
+  async function restoreVerificationJob() {
+    if (verificationPoller) window.clearTimeout(verificationPoller);
+    const status = document.querySelector('[data-date-verify-all-status]');
+    if (!status || !status.dataset.latestUrl || verificationSubmitting) return;
+    try {
+      const job = await verificationJson(status.dataset.latestUrl);
+      if (!job || !status.isConnected || verificationSubmitting) return;
+      if (showVerificationJob(job, status)) verificationPoller = window.setTimeout(function () { pollVerification(job.status_url, status); }, 2000);
+    } catch (error) {
+      status.className = 'small text-warning';
+      status.textContent = error.message;
+    }
+  }
+
   document.addEventListener('click', async function (event) {
     const button = event.target.closest('[data-date-verify-all]');
     if (!button) return;
     event.preventDefault();
-    if (bulkVerificationRunning) return;
-    if (!window.confirm(button.dataset.confirm || 'Verify all EncounterSets on this date?')) return;
+    if (verificationSubmitting || !window.confirm(button.dataset.confirm)) return;
     const status = document.querySelector('[data-date-verify-all-status]');
-    const rows = JSON.parse(button.dataset.rows || '[]');
-    const wait = function (milliseconds) {
-      return new Promise(function (resolve) { window.setTimeout(resolve, milliseconds); });
-    };
-    const post = async function (url, body) {
-      for (let retry = 0; retry <= 3; retry += 1) {
-        const response = await fetch(url, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: Object.assign(
-            {
-              'Accept': 'application/json',
-              'X-CSRFToken': csrfToken(),
-              'X-EncounterSet-Async': '1',
-              'X-EncounterSet-Bulk-Verify': '1'
-            },
-            body ? {'Content-Type': 'application/x-www-form-urlencoded'} : {}
-          ),
-          body: body || undefined,
-        });
-        const payload = await response.json().catch(function () { return {}; });
-        if (response.status === 429 && retry < 3) {
-          const retryAfterSeconds = Number(response.headers.get('Retry-After') || 0);
-          if (status) status.textContent = 'Rate limit reached. Waiting before retrying; keep this page open…';
-          await wait(Math.max(60000, retryAfterSeconds * 1000));
-          continue;
-        }
-        if (!response.ok || payload.success === false) throw new Error(payload.message || 'Verification was rejected.');
-        // Leave ample headroom below the application-wide 400/minute bucket;
-        // other page polling and asset requests share the same user identity.
-        await wait(650);
-        return;
-      }
-    };
-    bulkVerificationRunning = true;
-    document.querySelectorAll('[data-date-verify-all]').forEach(function (item) { item.disabled = true; });
-    if (status) {
-      status.className = 'small text-primary';
-      status.textContent = 'Starting verification of ' + rows.length + ' EncounterSets. Keep this page open.';
-    }
-    let verified = 0;
-    const failures = [];
-    let dateVerified = 0;
-    let dateFailed = 0;
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      const row = rows[rowIndex];
-      try {
-        if (status) status.textContent = 'Date ' + row.capture_date + ': processing EncounterSet ' + (rowIndex + 1) + '/' + rows.length + ' (' + verified + ' verified, ' + failures.length + ' need attention). Keep this page open.';
-        for (const imageUuid of row.image_uuids) {
-          await post(button.dataset.markReviewedUrl.replace('__IMAGE__', imageUuid));
-        }
-        await post(
-          button.dataset.finalizeUrl.replace('__ENCOUNTER__', row.encounter_uuid),
-          new URLSearchParams({after: 'stay', skip_inference: '1'}).toString()
-        );
-        verified += 1;
-        dateVerified += 1;
-      } catch (error) {
-        failures.push('EncounterSet ' + (row.encounter_id || (rowIndex + 1)) + ': ' + (error.message || 'failed'));
-        dateFailed += 1;
-      }
-      if (rowIndex === rows.length - 1 || rows[rowIndex + 1].capture_date !== row.capture_date) {
-        verificationToast(row.capture_date + ': ' + dateVerified + ' verified' + (dateFailed ? ', ' + dateFailed + ' need attention.' : ' completed.'), dateFailed > 0);
-        dateVerified = 0;
-        dateFailed = 0;
-      }
-    }
-    bulkVerificationRunning = false;
-    if (status) {
-      status.textContent = verified + ' verified' + (failures.length ? '; ' + failures.length + ' require attention. ' + failures[0] : '.') + ' Reload the page to refresh the results.';
-      status.className = 'small ' + (failures.length ? 'text-warning' : 'text-success');
-    }
-    verificationToast('Verification finished: ' + verified + ' verified' + (failures.length ? ', ' + failures.length + ' need attention.' : '.'), failures.length > 0);
+    verificationSubmitting = true;
+    verificationButtons(true);
+    if (verificationPoller) window.clearTimeout(verificationPoller);
+    status.className = 'small text-primary';
+    status.textContent = 'Queuing background verification…';
+    try {
+      const job = await verificationJson(button.dataset.url, {
+        method: 'POST',
+        headers: {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken()},
+        body: button.dataset.selection
+      });
+      showVerificationJob(job, status);
+      verificationPoller = window.setTimeout(function () { pollVerification(job.status_url, status); }, 1000);
+    } catch (error) {
+      status.className = 'small text-danger';
+      status.textContent = error.message;
+      verificationButtons(false);
+    } finally { verificationSubmitting = false; }
   });
 
   // One-click verify: mark every unreviewed image reviewed, then finalize through the same routes the Verify page uses.
@@ -641,6 +653,7 @@
     if (!event.detail || !event.detail.target || event.detail.target.id !== 'encounter-set-browser-workspace') return;
     updateBrowserHistory('push');
     refreshProjectPendingOcrButton();
+    restoreVerificationJob();
     scrollToEncounterTop();
   });
 
@@ -649,4 +662,5 @@
 
   updateBrowserHistory('replace');
   refreshProjectPendingOcrButton();
+  restoreVerificationJob();
 })();

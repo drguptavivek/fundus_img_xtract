@@ -751,7 +751,7 @@ def _reconcile_positive_gated_task(db, task: GradingTask, grade: Grade) -> None:
 
     # Delayed import avoids the verification blueprint's inference import cycle.
     # This is the same idempotent package/task builder used at verification time.
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     _create_verified_encounter_set_tasks(db, encounter)
 

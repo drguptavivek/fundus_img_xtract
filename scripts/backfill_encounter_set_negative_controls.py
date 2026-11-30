@@ -26,7 +26,7 @@ from models import (
     GradingTask,
     PatientEncounters,
 )
-from verify_encounter_set.routes import (
+from encounter_sets.verification.task_service import (
     _active_encounter_set_type_config,
     _create_negative_control_tasks_for_positive,
     _encounter_has_incompatible_runtime_package,

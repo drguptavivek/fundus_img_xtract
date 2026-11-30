@@ -31,11 +31,11 @@ from tests.helpers.factories import UserFactory
 from datetime import date, datetime, timedelta
 
 from auth.utils import utcnow
-from verify_encounter_set.routes import _get_or_create_package_task
+from encounter_sets.verification.task_service import _get_or_create_package_task
 
 
 def _current_package_policy(db, encounter):
-    from verify_encounter_set.routes import (
+    from encounter_sets.verification.task_service import (
         _active_encounter_set_type_config,
         _encounter_set_package_configs,
     )
@@ -46,7 +46,7 @@ def _current_package_policy(db, encounter):
 
 
 def _create_current_package_tasks(db, encounter, preserved_task_ids):
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     return _create_verified_encounter_set_tasks(
         db,
@@ -239,7 +239,7 @@ def test_rebuild_set_packages_preserves_only_ai_grades(
         apply_set_package_rebuild,
         preview_set_package_rebuild,
     )
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     encounter = encounter_set_data["encounter"]
     encounter.encounter_verified_status = "verified"
@@ -448,7 +448,7 @@ def test_linked_disease_package_creates_root_then_linked_image_and_set_scopes(
     encounter_set_data["image"].is_reviewed = True
     db_session.flush()
 
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     _create_verified_encounter_set_tasks(db_session, encounter_set_data["encounter"])
     db_session.flush()
@@ -539,7 +539,7 @@ def test_linked_disease_package_child_positivity_creates_root_and_child_tasks(
     encounter_set_data["encounter"].referral_positive_diseases_json = ["DME"]
     db_session.flush()
 
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     _create_verified_encounter_set_tasks(db_session, encounter_set_data["encounter"], create_negative_controls=False)
     db_session.flush()
@@ -613,7 +613,7 @@ def test_project_manager_controls_encounter_set_browse_and_verify_access(
     )
     assert response.status_code == 200
 
-    manager_client.get("/logout")
+    manager_client.post("/logout", headers={"X-CSRFToken": csrf_token})
     user_client = auth_client_factory(user)
     response = user_client.get(
         f"/uploads/encountersets/browse-no-pii?project_id={encounter_set_data['project'].id}"
@@ -625,7 +625,7 @@ def test_project_manager_controls_encounter_set_browse_and_verify_access(
     )
     assert response.status_code == 404
 
-    user_client.get("/logout")
+    user_client.post("/logout", headers={"X-CSRFToken": csrf_token})
     manager_client = auth_client_factory(manager)
     response = manager_client.post(
         endpoint,
@@ -637,7 +637,7 @@ def test_project_manager_controls_encounter_set_browse_and_verify_access(
         headers={"X-CSRFToken": csrf_token},
     )
     assert response.status_code == 200
-    manager_client.get("/logout")
+    manager_client.post("/logout", headers={"X-CSRFToken": csrf_token})
     user_client = auth_client_factory(user)
     response = user_client.get(
         f"/verify_encounter_set/verify/{encounter_set_data['encounter'].uuid}"
@@ -922,7 +922,7 @@ def test_data_manager_browser_separates_verify_wai_and_remidio_actions(
     assert response.status_code == 200
     assert b">Verify all date<" in response.data
     assert b">Verify all month<" in response.data
-    assert b'"capture_date": "2023-10-27"' in response.data
+    assert b"data-selection='{\"date\": \"2023-10-27\"}'" in response.data
     assert b'data-date-verify-all-status role="status" aria-live="polite"' in response.data
     assert b">Run WAI inference<" in response.data
     assert b">Fetch missing Remidio<" in response.data
@@ -2093,7 +2093,7 @@ def test_verify_encounter_set_finalize_samples_negative_controls_for_positive_po
         )
     )
 
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     db_session.flush()
     dormant_created = _create_verified_encounter_set_tasks(
@@ -2511,7 +2511,7 @@ def test_package_task_identity_does_not_reuse_another_package(
 def _verify_and_create_tasks(encounter_set_data, db_session):
     """Finalize the base encounter_set_data fixture into a verified encounter with
     one real grading package/task, mirroring test_rebuild_set_packages_preserves_only_ai_grades."""
-    from verify_encounter_set.routes import _create_verified_encounter_set_tasks
+    from encounter_sets.verification.task_service import _create_verified_encounter_set_tasks
 
     encounter = encounter_set_data["encounter"]
     encounter.encounter_verified_status = "verified"
@@ -2530,7 +2530,7 @@ def _verify_and_create_tasks(encounter_set_data, db_session):
 def test_reopen_verification_success(client, auth_client_factory, encounter_set_data, db_session, csrf_token):
     """Reopening a verified EncounterSet with no grading progress deletes its tasks
     and packages, resets status to pending, and writes an audit row."""
-    from verify_encounter_set.models import EncounterVerificationHistory
+    from encounter_sets.verification.models import EncounterVerificationHistory
 
     package, tasks = _verify_and_create_tasks(encounter_set_data, db_session)
     assert len(tasks) > 0
@@ -2569,7 +2569,7 @@ def test_reopen_verification_blocked_by_task_progress(
     client, auth_client_factory, encounter_set_data, db_session, csrf_token
 ):
     """A task that has moved beyond 'pending' blocks reopen entirely - no data is touched."""
-    from verify_encounter_set.models import EncounterVerificationHistory
+    from encounter_sets.verification.models import EncounterVerificationHistory
 
     package, tasks = _verify_and_create_tasks(encounter_set_data, db_session)
     tasks[0].state = "resident_done"
@@ -2666,7 +2666,7 @@ def test_update_metadata_after_reopen_creates_audit_row(
 ):
     """Editing metadata on a reopened encounter is audit-logged; the same edit on a
     never-verified encounter (the common case) is not."""
-    from verify_encounter_set.models import EncounterVerificationHistory
+    from encounter_sets.verification.models import EncounterVerificationHistory
 
     _verify_and_create_tasks(encounter_set_data, db_session)
     admin = UserFactory.create_admin(db_session, username="admin_reopen_metadata_audit")
@@ -2704,7 +2704,7 @@ def test_finalize_after_reopen_creates_previously_missing_tasks(
     """Regression test for the actual incident: an encounter verified with no
     referral data (so its DR/DME tasks were never created) gets reopened, corrected,
     and re-finalized - the missing tasks now exist, and a reverified row is written."""
-    from verify_encounter_set.models import EncounterVerificationHistory
+    from encounter_sets.verification.models import EncounterVerificationHistory
 
     dr = db_session.merge(_core_test_data_placeholder_lookup(db_session, "DR"))
     dme = db_session.merge(_core_test_data_placeholder_lookup(db_session, "DME"))

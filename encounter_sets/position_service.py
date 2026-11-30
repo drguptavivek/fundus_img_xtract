@@ -6,7 +6,7 @@ from authz.behaviors import role_scoped_rows
 from authz.context import access_context
 from models import EncounterSetImage, PatientEncounters
 from services.uploads.access import encounter_columns
-from verify_encounter_set.reopen_service import check_reopen_guard
+from encounter_sets.verification.reopen_service import check_reopen_guard
 
 
 class PositionMutationError(ValueError):

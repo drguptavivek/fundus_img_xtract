@@ -12,7 +12,7 @@ from project_sync.inventory import (
     _sanitize_metadata_dict,
 )
 from upload_profiles.models import PatientEncounterTargetDisease
-from verify_encounter_set.models import EncounterVerificationHistory
+from encounter_sets.verification.models import EncounterVerificationHistory
 
 from . import stage_api
 from .tables import BuildContext, _chunks, _json, ts

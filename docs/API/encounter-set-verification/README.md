@@ -1,0 +1,89 @@
+# EncounterSet background verification
+
+The EncounterSet browser's **Verify all date** and **Verify all month** actions queue durable Celery jobs. You can close the page after the job is accepted. Reopening the browser for that project reconnects to your latest job; progress reports queued, processing, verified, skipped, and failed encounters, grouped by capture date, with errors identifying encounters that need attention. Reload after completion to update encounter badges.
+
+## Authorization and scope
+
+All endpoints require an authenticated, active session. The caller must hold a project-wide `data_manager` role grant, matching the existing project-actions menu. A global role alone, including `admin`, does not replace that grant. Encounter selection and each worker mutation also apply the normal verification roles and project/lab scoping. The worker reloads the initiating account and rechecks its current permissions for each encounter. Revocation, disabled accounts, deleted encounters, or changed project lineage produce an item error rather than a mutation.
+
+Job status is available to the initiating user, or an admin who independently satisfies the project's data-manager requirement. Other users receive 404. Date/month selection is performed server-side; clients cannot supply arbitrary encounter IDs or image lists.
+
+## Create a job
+
+`POST /api/projects/<project_id>/encounter-set-verification-jobs`
+
+Send JSON with exactly one field:
+
+```json
+{"date": "2026-10-30"}
+```
+
+or:
+
+```json
+{"month": "2026-10"}
+```
+
+Session mutations require `X-CSRFToken`. Example JavaScript:
+
+```javascript
+const response = await fetch('/api/projects/3/encounter-set-verification-jobs', {
+  method: 'POST',
+  credentials: 'same-origin',
+  headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+  body: JSON.stringify({date: '2026-10-30'})
+});
+const {job} = await response.json();
+```
+
+Success is HTTP 202 with `success: true` and a `job` DTO. Repeated submissions while the same user has an active verification job for the project return that existing job instead of enqueueing duplicate work. The returned per-date inventory identifies the active job's actual selection. A later submission after completion selects only encounters still pending.
+
+## Read progress
+
+- `GET /api/encounter-set-verification-jobs/<token>` returns a job.
+- `GET /api/projects/<project_id>/encounter-set-verification-jobs/latest` returns the caller's latest job, or `job: null`.
+
+No CSRF token is needed for GET. Both return JSON only, with no HTMX fragments. The browser polls every two seconds; verification does not depend on polling.
+
+Example DTO:
+
+```json
+{
+  "success": true,
+  "job": {
+    "token": "<token>",
+    "project_id": 3,
+    "status": "processing",
+    "total": 30,
+    "queued": 15,
+    "processing": 1,
+    "verified": 13,
+    "skipped": 0,
+    "failed": 1,
+    "dates": [{"date": "2026-10-30", "total": 30, "queued": 15, "processing": 1, "verified": 13, "skipped": 0, "failed": 1}],
+    "errors": [{"encounter_uuid": "<uuid>", "date": "2026-10-30", "message": "Cannot finalize: ..."}],
+    "error": null,
+    "status_url": "/api/encounter-set-verification-jobs/<token>"
+  }
+}
+```
+
+Job states are `queued`, `processing`, `done`, `partial_error`, and `error`. Terminal error details remain available after navigating away. Already verified or excluded encounters are skipped if completed between selection and processing. Successful items are not reprocessed on worker redelivery.
+
+## Verification behavior
+
+Each encounter uses one transaction to lock the encounter/images, validate required image-routing and referral metadata, mark images reviewed, record verifier identity/time, preserve re-verification history, and create grading tasks using the same domain service as individual verification. A validation failure rolls back that encounter's image-review and grading changes; the job records the error and continues. Workers do not perform HTTP calls to the web app or sleep between image reviews.
+
+Bulk verification does **not** run or enqueue WAI inference. Use the separate WAI action for inference.
+
+## Errors
+
+Errors use `{"success": false, "message": "..."}`:
+
+- 400: malformed JSON, missing/both date and month, invalid date/month.
+- 403: absent project-wide data-manager permission, inactive user, or denied mutation such as read-only impersonation.
+- 404: job not found or not visible to caller.
+- 409: no pending authorized encounters in the selected window.
+- 503: queue dispatch failed; the durable job/items are marked error, and a later submission can retry.
+
+The worker module is `celery_tasks.tasks.verification_tasks`, on the existing `maintenance` queue consumed by the general worker. Deployment needs a general-worker restart followed by web restart, after active browser-driven verification completes. No database migration is needed.

@@ -57,3 +57,42 @@ def test_app_backup_removes_partial_archive_when_interrupted(
 
     assert not tar_path.exists()
     assert "removing partial app archive" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("db_only", [False, True])
+def test_backup_modes_write_checksums_for_exactly_the_requested_archives(tmp_path, monkeypatch, capsys, db_only):
+    monkeypatch.setattr(backup_db.Path, "home", lambda: tmp_path)
+    archives = []
+    def database(directory, timestamp):
+        path = directory / f"backup_{timestamp}_db.tar.gz"
+        path.write_bytes(b"database archive")
+        archives.append(path)
+        return path
+    def app(directory, timestamp):
+        assert not db_only, "database-only mode must not archive app code"
+        path = directory / f"backup_{timestamp}_app.tar.gz"
+        path.write_bytes(b"app archive")
+        archives.append(path)
+        return path
+    monkeypatch.setattr(backup_db, "create_postgresql_backup", database)
+    monkeypatch.setattr(backup_db, "create_app_backup", app)
+    backup_db.main(["--db-only"] if db_only else [])
+    manifests = list((tmp_path / "backups").glob("*_checksums.md5"))
+    assert len(manifests) == 1
+    manifest = manifests[0].read_text()
+    assert len(manifest.splitlines()) == (1 if db_only else 2)
+    for archive in archives:
+        assert f"{backup_db.compute_md5(archive)}  {archive.name}" in manifest
+    assert "SUCCESS: Backup created!" in capsys.readouterr().out
+
+
+def test_database_only_failure_exits_nonzero_without_app_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_db.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(backup_db, "create_postgresql_backup", lambda *args: None)
+    def unexpected_app(*args):
+        raise AssertionError("app backup must not run")
+    monkeypatch.setattr(backup_db, "create_app_backup", unexpected_app)
+    with pytest.raises(SystemExit) as error:
+        backup_db.main(["--db-only"])
+    assert error.value.code == 1
+    assert not list((tmp_path / "backups").glob("*_checksums.md5"))

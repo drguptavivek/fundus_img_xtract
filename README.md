@@ -192,7 +192,7 @@ The app uses Docker for development and deployment with:
 - **Env-Driven Config**: `deploy.config.env` and `deploy.secrets.env` for production, `develop.config.env` for local overrides
 - **Persistent Volumes**: Bind mounts for `./files` and `./logs`
 - **Migration Support**: Alembic migrations run in the containerized workflow
-- **Database Backups**: `python3 ./scripts/backup_db.py` for consistent Postgres backups (run on host, not inside container)
+- **Backups**: `make backup` backs up PostgreSQL and app code; `make backup-db` backs up PostgreSQL only. Run on the host. See [Backup commands](docs/10-DEVELOP/database-backups.md).
 - **Optimized Build**: Uses `pyproject.toml` to generate targeted `requirements*.txt` files for leaner, cache-friendly image layers
 - **Reverse Proxy Friendly**: Designed to sit behind Nginx for TLS and routing
 
@@ -323,6 +323,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Module Integration Guide](docs/04-Grade/module_integration_guide.md) - Integration patterns for grading module
 
 ### Utilities (`docs/10-DEVELOP/Utilities/`)
+- [Host Backup Commands](docs/10-DEVELOP/database-backups.md) - Full and database-only backups, output files, integrity checks, and progress
 - [Utilities Overview](docs/10-DEVELOP/Utilities/00-utility_locations.md) - Complete listing of all utility functions and modules
 - [Utilities by Category](docs/10-DEVELOP/Utilities/01-overview_of_all_utils.md) - Categorization of utilities by functionality
 

@@ -4,14 +4,15 @@ Script to create timestamped database and app backups on the host.
 
 USAGE:
     uv run scripts/backup_db.py
+    uv run scripts/backup_db.py --db-only
 
 DESCRIPTION:
 This script creates a complete backup of the PostgreSQL database by:
 1. Running pg_dump inside the Docker Compose db service
 2. Writing the dump to ~/backups on the host
-3. Verifying gzip integrity and md5 checksums for both archives
+3. Verifying gzip integrity and md5 checksums for the produced archives
 
-It also creates a tar.gz of the app code, excluding local runtime data.
+By default it also backs up app code. --db-only skips the app archive.
 
 Backup files:
 - backup_YYYYMMDD_HHMMSS_db.tar.gz
@@ -19,6 +20,7 @@ Backup files:
 - backup_YYYYMMDD_HHMMSS_checksums.md5
 """
 
+import argparse
 import hashlib
 import os
 import subprocess
@@ -196,8 +198,11 @@ def create_app_backup(backup_dir, timestamp):
             os.remove(tar_path)
         return None
 
-def main():
+def main(argv=None):
     """Main backup function."""
+    parser = argparse.ArgumentParser(description="Back up PostgreSQL and optionally app code to ~/backups.")
+    parser.add_argument("--db-only", action="store_true", help="Back up only PostgreSQL; skip the app code archive.")
+    args = parser.parse_args(argv)
     print("=" * 60)
     print("Database Backup Script")
     print("=" * 60)
@@ -209,14 +214,15 @@ def main():
     
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_file = create_postgresql_backup(backup_dir, timestamp)
-    app_backup_file = create_app_backup(backup_dir, timestamp)
+    app_backup_file = None if args.db_only else create_app_backup(backup_dir, timestamp)
+    complete = bool(backup_file and (args.db_only or app_backup_file))
     checksums_path = backup_dir / f"backup_{timestamp}_checksums.md5"
     checksums = {}
     if backup_file:
         checksums[backup_file.name] = compute_md5(backup_file)
     if app_backup_file:
         checksums[app_backup_file.name] = compute_md5(app_backup_file)
-    if checksums and backup_file and app_backup_file:
+    if checksums and complete:
         for name, digest in checksums.items():
             file_path = backup_dir / name
             print(f"MD5: {name} {digest}")
@@ -225,7 +231,7 @@ def main():
             for name, digest in sorted(checksums.items()):
                 f.write(f"{digest}  {name}\n")
     
-    if backup_file and app_backup_file:
+    if complete:
         # Get file size for reporting
         file_size = backup_file.stat().st_size
         file_size_mb = file_size / (1024 * 1024)

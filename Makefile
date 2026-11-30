@@ -150,8 +150,12 @@ logs-builders-tail: ## Follow last 200 venv builder log lines.
 	$(COMPOSE) logs --tail=$(TAIL) -f $(BUILDERS)
 
 .PHONY: backup
-backup: ## Run the host-based database backup script.
+backup: ## Back up the database and app code on the host.
 	uv run scripts/backup_db.py
+
+.PHONY: backup-db
+backup-db: ## Back up only the database on the host.
+	uv run scripts/backup_db.py --db-only
 
 .PHONY: alembic-head alembic-heads
 alembic-head: alembic-heads ## Alias for alembic-heads.

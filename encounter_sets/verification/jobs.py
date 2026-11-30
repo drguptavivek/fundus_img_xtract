@@ -62,6 +62,11 @@ class VerificationJob:
     dates: tuple[dict, ...]
     errors: tuple[dict, ...]
     error: str | None = None
+    sampling_requested: int = 0
+    sampling_selected: int = 0
+    sampling_shortfall: int = 0
+    sampling_unknown: int = 0
+    sampling_busy: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -84,8 +89,17 @@ def _serialize(job) -> VerificationJob:
     counts = {"queued": 0, "processing": 0, "verified": 0, "skipped": 0, "failed": 0}
     dates = {}
     errors = []
+    sampling = {"sampling_requested": 0, "sampling_selected": 0, "sampling_shortfall": 0, "sampling_unknown": 0, "sampling_busy": 0}
     for item in job.items:
         detail = _detail(item)
+        for allocation in detail.get("sampling", []):
+            if allocation.get("selected") is None:
+                sampling["sampling_unknown"] += 1
+            else:
+                sampling["sampling_requested"] += allocation["requested"]
+                sampling["sampling_selected"] += allocation["selected"]
+                sampling["sampling_shortfall"] += allocation.get("shortfall") or 0
+            sampling["sampling_busy"] += allocation.get("reason") == "candidates_busy"
         state = "failed" if item.state == "error" else detail.get("outcome", "verified") if item.state == "ok" else item.state
         counts[state] = counts.get(state, 0) + 1
         capture_date = detail.get("capture_date", "unknown")
@@ -94,7 +108,7 @@ def _serialize(job) -> VerificationJob:
         day[state] = day.get(state, 0) + 1
         if state == "failed":
             errors.append({"encounter_uuid": item.source_uuid, "date": capture_date, "message": detail.get("message", "Verification failed.")})
-    return VerificationJob(job.token, job.project_id, job.status, len(job.items), **counts, dates=tuple(dates[key] for key in sorted(dates)), errors=tuple(errors), error=job.error)
+    return VerificationJob(job.token, job.project_id, job.status, len(job.items), **counts, dates=tuple(dates[key] for key in sorted(dates)), errors=tuple(errors), error=job.error, **sampling)
 
 
 def get_job(token: str, *, user_id: int) -> VerificationJob:
@@ -183,7 +197,7 @@ def process_job(token: str) -> None:
                 result = finalize(db, user=user, encounter_uuid=item.source_uuid, review_all=True, suppress_inference=True)
                 item.state = "ok"
                 item.finished_at = utcnow()
-                item.detail = json.dumps({**_detail(item), "outcome": result.state, "created_tasks": result.created_tasks})
+                item.detail = json.dumps({**_detail(item), "outcome": result.state, "created_tasks": result.created_tasks, "sampling": [row.to_dict() for row in result.sampling]})
                 job = db.get(Job, item.job_id)
                 job.updated_at = utcnow()
         except Exception as error:

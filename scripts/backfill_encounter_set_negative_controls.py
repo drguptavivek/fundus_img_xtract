@@ -28,7 +28,6 @@ from models import (
 )
 from encounter_sets.verification.task_service import (
     _active_encounter_set_type_config,
-    _create_negative_control_tasks_for_positive,
     _encounter_has_incompatible_runtime_package,
     _encounter_has_negative_control_tasks,
     _encounter_is_negative_for_disease,
@@ -37,6 +36,7 @@ from encounter_sets.verification.task_service import (
     _eligible_encounter_set_images,
 )
 from upload_profiles.image_task_routing import image_metadata_matches_rule
+from encounter_sets.verification.sampling import allocate_controls
 
 
 class NegativeControlBackfillError(RuntimeError):
@@ -155,7 +155,8 @@ def build_plan(db, *, lock=False):
         .filter(GradingTask.task_source == "profile_package_negative_control")
         .count()
     )
-    if existing_negative_task_count:
+    recorded_claim = db.query(PatientEncounters.id).filter(PatientEncounters.metadata_json.has_key("negative_control_claims")).first()
+    if existing_negative_task_count or recorded_claim:
         raise NegativeControlBackfillError(
             "Negative-control tasks already exist; this one-time backfill refuses "
             "to resample them."
@@ -258,14 +259,15 @@ def apply_plan(db, token):
         )
         positive = db.get(PatientEncounters, assignment.positive_encounter_id)
         config = _package_config(db, package, positive)
-        created += _create_negative_control_tasks_for_positive(
+        created += allocate_controls(
             db,
             positive_encounter=positive,
             disease_id=assignment.disease_id,
             package_config=config,
             controls_per_positive=len(assignment.candidate_encounter_ids),
             candidate_encounter_ids=assignment.candidate_encounter_ids,
-        )
+            allow_legacy_initialization=True,
+        ).created_records
     db.flush()
     after_package_ids = set(
         db.execute(select(EncounterSetGradingPackage.id)).scalars()

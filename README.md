@@ -251,8 +251,8 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [IITK/AIIMS Image Capture API Contract](docs/API/iitk/README.md) - Read-only upstream session/image contract, safe probe workflow, and candidate EncounterSet metadata mapping
 - [IITK Image Re-pull](docs/API/iitk-image-repull/README.md) - Admin task that restores full-fidelity IITK images damaged by the old lossy strip (no DB writes)
 - [EncounterSet Grading Package Policy](docs/04-Grade/encounter_set_grading_package_policy.md) - Frozen package identity, complete-set submissions, 12-hour revision waiting, and disease-scope arbitration
-- [EncounterSet Background Verification API](docs/API/encounter-set-verification/README.md) - Durable date/month verification jobs, scoped execution, resumable progress, and per-encounter errors
-- [EncounterSet Task Creation](docs/04-Grade/encounter_set_task_creation.md) - Verification-time creation rules for EncounterSet grading packages and image/encounter tasks
+- [EncounterSet Background Verification API](docs/API/encounter-set-verification/README.md) - Durable date/month verification jobs, compact progress, negative-control quota reporting, scoped execution, and per-encounter errors
+- [EncounterSet Task Creation](docs/04-Grade/encounter_set_task_creation.md) - Verification-time grading packages, image/encounter tasks, and quota-aware negative-control allocation
 - [Project Annotation Policy and GPU Grading Workbench](docs/16-NewFeature/imageMarking/06-project-annotation-policy.md) - Project-resolved tools, task-level grade/class/annotation lifecycle, normalized annotations, and full-resolution segmentation masks
 - [Project Annotation Policy API](docs/API/project-annotation-policy/README.md) - Implemented project-owned annotation tools/classes, schema exports, and enforcement in the existing HTML grading workflows
 - [Project Grader Allocation](docs/16-NewFeature/grading_allocation/00-overview.md) - Project-scoped resident/arbitrator allocation derived from active Upload & Grading Profile targets, with legacy projectless-task compatibility

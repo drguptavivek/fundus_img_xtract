@@ -13,7 +13,7 @@ There are two task creation categories:
 - Remote inference policy tasks are evaluated by `services.encounter_set_ai_inference.create_wadhwani_task_ids_for_encounter`. Project-level Remote Inference Policies can run at image receipt, report receipt/OCR completion, after verification, or manual-only. Remidio API ingest sends an `on_image_received` event, Remidio PDF OCR completion sends an `on_report_received` event, and verification finalization sends an `after_verification` event.
 - Human grading package tasks run from `verify_encounter_set.finalize_verification` after verification finalization succeeds.
 
-The human grading package creation function is `_create_verified_encounter_set_tasks(db, encounter)` in `verify_encounter_set/routes.py`.
+The human grading package creation function is `_create_verified_encounter_set_tasks(db, encounter)` in `encounter_sets/verification/task_service.py`.
 
 No human grading work is created for an EncounterSet whose `encounter_verified_status` is `excluded`. Automated Wadhwani work can exist before verification, but excluded or ungradable images are omitted from later human grading views.
 
@@ -254,3 +254,15 @@ To verify pre-verification Wadhwani inference:
 ## Background verification
 
 The EncounterSet browser queues date/month verification through the [background verification API](../API/encounter-set-verification/README.md). Individual and background verification share the domain rules in `encounter_sets/verification/`; grading task creation lives in `task_service.py`. Background jobs mark images and finalize each encounter atomically, record the initiating verifier, retain per-encounter validation errors, and do not enqueue WAI inference. Progress continues after closing the browser.
+
+## Negative-control quota accounting
+
+New runtime packages record negative-control allocations in their existing JSON metadata, mirrored in the positive encounter by package code so reopen/rebuild does not reset a fulfilled quota. Each allocation records the sampling disease, requested quota, selected control encounters/packages, shortfall, and completion reason. Controls also record their owning positive and durable per-disease claims. A changed profile ratio applies to newly frozen packages; an existing allocation keeps its recorded quota and existing controls are never automatically removed.
+
+Selection randomizes the full scoped candidate inventory and continues past rejected candidates until the remaining quota is filled or the inventory is exhausted. It no longer inspects only `ratio * 4` arbitrary encounters. Negative, verified, same project/lab/profile/type, reviewed/gradable/task-eligible image, metadata-rule, unused-control, and compatible-package requirements remain enforced; a candidate with an existing runtime package is not counted as a newly allocated control. Linked disease-specific controls receive every linked image and encounter target, even when a child disease triggered sampling.
+
+The positive encounter/package is locked to serialize repeated callbacks. Each candidate is claimed with a row lock and `SKIP LOCKED`, revalidated, and its image/task changes and assignment record commit together. Retries allocate only the deficit; contention yields `candidates_busy`, not a false claim that candidates are exhausted. Genuine shortage yields `candidate_pool_exhausted`. Fulfilled quotas yield `complete`.
+
+Historical packages without attributable assignments yield `legacy_unattributed` and are not resampled. Missing recorded control packages yield `assignment_needs_review`; neither is reported as zero controls or a known deficit. Historical reconciliation needs a separate reviewed plan. The one-time backfill script refuses existing control tasks or durable claims and is not a general top-up tool.
+
+Background verification exposes known requested/selected/shortfall totals plus counts of unresolved or busy allocations through its [JSON API](../API/encounter-set-verification/README.md). Verification can succeed while controls have a genuine shortage; the progress panel reports the difference explicitly.

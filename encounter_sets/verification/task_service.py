@@ -1,11 +1,14 @@
 """EncounterSet grading task creation shared by verification and background jobs."""
 from __future__ import annotations
 
+from copy import deepcopy
+
 from sqlalchemy import func, or_
 from models import Disease, EncounterSetGradingPackage, EncounterSetGradingScope, EncounterSetImage, GradingTask, PatientEncounters
 from encounter_sets.grading_policy import EncounterSetPackagePolicyDTO, EncounterSetScopePolicyDTO, freeze_policy_snapshot, package_policy_from_model
 from upload_profiles.models import PatientEncounterTargetDisease, UploadProfileEncounterSetType
 from upload_profiles.image_task_routing import image_metadata_matches_rule
+from .sampling import allocate_controls, saved_ledger
 
 def _active_encounter_set_type_config(encounter: PatientEncounters) -> UploadProfileEncounterSetType | None:
     if not encounter.upload_profile:
@@ -164,7 +167,7 @@ def _create_verified_encounter_set_tasks(
                     created += 1
         if create_negative_controls:
             for disease_id in positive_control_scheme_ids:
-                created += _create_negative_control_tasks_for_positive(
+                created += allocate_controls(
                     db,
                     positive_encounter=encounter,
                     disease_id=disease_id,
@@ -172,7 +175,7 @@ def _create_verified_encounter_set_tasks(
                     controls_per_positive=package_config[
                         "image_scheme_negative_controls_per_positive"
                     ].get(disease_id, 0),
-                )
+                ).created_records
     if created:
         db.flush()
     return created
@@ -206,123 +209,6 @@ def _image_scheme_policy_applies(policy: str, evidence: set[str]) -> bool:
         return False
     return False
 
-def _create_negative_control_tasks_for_positive(
-    db,
-    *,
-    positive_encounter: PatientEncounters,
-    disease_id: int,
-    package_config: dict,
-    controls_per_positive: int,
-    candidate_encounter_ids: tuple[int, ...] | None = None,
-) -> int:
-    controls_per_positive = max(0, min(20, int(controls_per_positive or 0)))
-    if controls_per_positive <= 0:
-        return 0
-    config = _active_encounter_set_type_config(positive_encounter)
-    if not config:
-        return 0
-    candidate_query = db.query(PatientEncounters).filter(
-        PatientEncounters.id != positive_encounter.id,
-        PatientEncounters.is_set_based.is_(True),
-        PatientEncounters.encounter_verified_status == "verified",
-        PatientEncounters.lab_unit_id == positive_encounter.lab_unit_id,
-        PatientEncounters.project_id == positive_encounter.project_id,
-        PatientEncounters.upload_profile_id == positive_encounter.upload_profile_id,
-    )
-    if candidate_encounter_ids is None:
-        candidates = (
-            candidate_query.order_by(func.random())
-            .limit(controls_per_positive * 4)
-            .all()
-        )
-    else:
-        candidates = (
-            candidate_query.filter(
-                PatientEncounters.id.in_(candidate_encounter_ids)
-            )
-            .order_by(PatientEncounters.id)
-            .all()
-        )
-    created = 0
-    selected = 0
-    for candidate in candidates:
-        if selected >= controls_per_positive:
-            break
-        candidate_config = _active_encounter_set_type_config(candidate)
-        if not candidate_config or candidate_config.encounter_set_type_id != config.encounter_set_type_id:
-            continue
-        if not _encounter_is_negative_for_disease(db, candidate, disease_id):
-            continue
-        if _encounter_has_incompatible_runtime_package(
-            db,
-            candidate_id=candidate.id,
-            package_config=package_config,
-        ):
-            continue
-        eligible_images = _eligible_encounter_set_images(db, candidate)
-        matching_images = [
-            image
-            for image in eligible_images
-            if image_metadata_matches_rule(
-                image.metadata_json,
-                package_config["image_scheme_metadata_rules"].get(disease_id),
-            )
-        ]
-        if not matching_images:
-            continue
-        if _encounter_has_negative_control_tasks(db, candidate.id, disease_id):
-            continue
-        package = _get_or_create_runtime_package(db, candidate, package_config)
-        selected += 1
-        if package_config.get("_created"):
-            created += 1
-            package_config.pop("_created", None)
-        for encounter_scheme_id in sorted(set(package_config.get("encounter_scheme_ids", []))):
-            scope_config = next(
-                scope
-                for scope in package_config["scopes"]
-                if scope["encounter_grading_scheme_id"] == encounter_scheme_id
-            )
-            if _get_or_create_package_task(
-                db,
-                package=package,
-                encounter=candidate,
-                disease_id=encounter_scheme_id,
-                target_level="encounter",
-                source="profile_package_negative_control",
-                scope=_runtime_scope(package, scope_config),
-            ):
-                created += 1
-        image_disease_ids = (
-            {
-                scope_disease_id
-                for scope in package_config["scopes"]
-                for scope_disease_id in scope["image_grading_scheme_ids"]
-            }
-            if package_config["grading_mode"] == "disease_specific"
-            and disease_id == package_config.get("root_scope_disease_id")
-            else {disease_id}
-        )
-        for image in matching_images:
-            for image_disease_id in image_disease_ids:
-                scope_config = next(
-                    scope
-                    for scope in package_config["scopes"]
-                    if image_disease_id in scope["image_grading_scheme_ids"]
-                )
-                if _get_or_create_package_task(
-                    db,
-                    package=package,
-                    encounter=candidate,
-                    disease_id=image_disease_id,
-                    target_level="image",
-                    source="profile_package_negative_control",
-                    scope=_runtime_scope(package, scope_config),
-                    image=image,
-                ):
-                    created += 1
-    return created
-
 def _encounter_has_incompatible_runtime_package(
     db,
     *,
@@ -345,6 +231,9 @@ def _encounter_has_incompatible_runtime_package(
     )
 
 def _encounter_has_negative_control_tasks(db, encounter_id: int, disease_id: int) -> bool:
+    encounter = db.get(PatientEncounters, encounter_id)
+    if encounter and str(disease_id) in (encounter.metadata_json or {}).get("negative_control_claims", {}):
+        return True
     return db.query(GradingTask.id).outerjoin(
         EncounterSetImage,
         GradingTask.encounter_set_image_id == EncounterSetImage.id,
@@ -567,7 +456,7 @@ def _get_or_create_runtime_package(db, encounter: PatientEncounters, package_con
         policy_snapshot_json=package_config.get("policy_snapshot"),
         record_origin="native",
         state="pending",
-        metadata_json={"source": package_config["source"], "grading_mode": package_config.get("grading_mode") or "unified"},
+        metadata_json={"source": package_config["source"], "grading_mode": package_config.get("grading_mode") or "unified", "negative_control_sampling": saved_ledger(encounter, package_config["code"]) or {"version": 1, "by_disease": {}}},
     )
     db.add(package)
     db.flush()
@@ -579,7 +468,10 @@ def _restore_frozen_runtime_config(package, package_config: dict) -> None:
     """Make repeat task creation use the package snapshot, never current policy."""
     snapshot_package = (package.policy_snapshot_json or {}).get("package") or {}
     if snapshot_package:
+        package_config["policy_snapshot"] = deepcopy(package.policy_snapshot_json)
         for key in (
+            "config_id",
+            "policy_revision",
             "applicability",
             "grading_mode",
             "root_scope_disease_id",

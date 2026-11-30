@@ -5,12 +5,13 @@ from dataclasses import dataclass
 
 from auth.utils import utcnow
 from encounter_sets.permissions import apply_classical_or_project_permission_scope
-from models import EncounterSetImage, PatientEncounters
+from models import EncounterSetImage, PatientEncounters, EncounterSetGradingPackage
 from services.encounter_referral_suggestion import normalize_referral_suggestion, update_encounter_referral_suggestion_from_attachments
 from services.encounter_set_ai_inference import create_wadhwani_task_ids_for_encounter
 from services.project_referral_diseases import canonicalize_project_positive_diseases, list_project_positive_disease_options
 from upload_profiles.image_task_routing import missing_image_task_routing_fields, required_image_task_routing_fields
 from .task_service import _active_encounter_set_type_config, _create_verified_encounter_set_tasks
+from .sampling import SamplingResult, summaries
 
 VERIFY_ROLES = frozenset({"verifier", "local_admin", "data_manager", "fileUploader", "optometrist", "field_optometrist", "field_ophthalmologist"})
 
@@ -29,6 +30,7 @@ class VerificationResult:
     state: str
     created_tasks: int = 0
     wadhwani_task_ids: tuple[int, ...] = ()
+    sampling: tuple[SamplingResult, ...] = ()
 
 
 def scoped_encounters(db, user):
@@ -95,4 +97,5 @@ def finalize(db, *, user, encounter_uuid: str, review_all: bool = False, suppres
         db.add(EncounterVerificationHistory(patient_encounter_id=encounter.id, action_type="reverified", actor_user_id=user.id, before_json=before, after_json=snapshot_encounter(db, encounter)))
     created_tasks = _create_verified_encounter_set_tasks(db, encounter)
     inference_ids = () if suppress_inference else tuple(create_wadhwani_task_ids_for_encounter(db, encounter, trigger_timing="after_verification"))
-    return VerificationResult(encounter.id, encounter.uuid, "verified", created_tasks, inference_ids)
+    packages = db.query(EncounterSetGradingPackage).filter_by(patient_encounter_id=encounter.id).all()
+    return VerificationResult(encounter.id, encounter.uuid, "verified", created_tasks, inference_ids, summaries(packages))

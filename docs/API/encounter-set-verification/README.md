@@ -1,6 +1,6 @@
 # EncounterSet background verification
 
-The EncounterSet browser's **Verify all date** and **Verify all month** actions queue durable Celery jobs. You can close the page after the job is accepted. Reopening the browser for that project reconnects to your latest job; progress reports queued, processing, verified, skipped, and failed encounters, grouped by capture date, with errors identifying encounters that need attention. Reload after completion to update encounter badges.
+The EncounterSet browser's **Verify all date** and **Verify all month** actions queue durable Celery jobs. You can close the page after the job is accepted. Reopening the browser for that project reconnects to your latest job; progress reports queued, processing, verified, skipped, and failed encounters. Per-date results are collapsed under Date details; errors have their own expandable list. Reload after successful completion updates encounter badges and hides the finished progress panel. Jobs with verification failures or unresolved control quotas retain a compact warning. Active jobs reconnect after reload. Completed history remains available through the job API.
 
 ## Authorization and scope
 
@@ -62,11 +62,18 @@ Example DTO:
     "failed": 1,
     "dates": [{"date": "2026-10-30", "total": 30, "queued": 15, "processing": 1, "verified": 13, "skipped": 0, "failed": 1}],
     "errors": [{"encounter_uuid": "<uuid>", "date": "2026-10-30", "message": "Cannot finalize: ..."}],
+    "sampling_requested": 4,
+    "sampling_selected": 3,
+    "sampling_shortfall": 1,
+    "sampling_unknown": 0,
+    "sampling_busy": 0,
     "error": null,
     "status_url": "/api/encounter-set-verification-jobs/<token>"
   }
 }
 ```
+
+`sampling_requested`, `sampling_selected`, and `sampling_shortfall` aggregate only attributable, tracked quotas. `sampling_unknown` counts quotas needing historical/missing-assignment reconciliation; their selected counts are unknown, not zero. `sampling_busy` counts allocations with temporarily locked candidates. These sampling results do not change the encounter verification success/failure count.
 
 Job states are `queued`, `processing`, `done`, `partial_error`, and `error`. Terminal error details remain available after navigating away. Already verified or excluded encounters are skipped if completed between selection and processing. Successful items are not reprocessed on worker redelivery.
 

@@ -1093,6 +1093,8 @@ def reopen_verification(uuid):
             .filter_by(patient_encounter_id=encounter.id)
             .all()
         )
+        from encounter_sets.verification.sampling import preserve_sampling_history
+        preserve_sampling_history(encounter, packages)
         for package in packages:
             db.delete(package)
 

@@ -359,6 +359,14 @@ def apply_set_package_rebuild(
         )
     if removable_task_ids:
         db.execute(delete(GradingTask).where(GradingTask.id.in_(removable_task_ids)))
+    from encounter_sets.verification.sampling import preserve_sampling_history
+    sampling_packages = db.query(EncounterSetGradingPackage).filter(EncounterSetGradingPackage.id.in_(preview.package_ids)).all()
+    sampling_by_encounter = {}
+    for package in sampling_packages:
+        sampling_by_encounter.setdefault(package.patient_encounter_id, []).append(package)
+    for encounter_id, packages in sampling_by_encounter.items():
+        preserve_sampling_history(db.get(PatientEncounters, encounter_id), packages)
+    db.flush()
     removed_package_result = db.execute(
         delete(EncounterSetGradingPackage).where(
             EncounterSetGradingPackage.id.in_(preview.package_ids)

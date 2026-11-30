@@ -466,16 +466,26 @@
   function showVerificationJob(job, status) {
     const active = job.status === 'queued' || job.status === 'processing';
     verificationButtons(active);
-    status.className = 'small ' + (job.failed ? 'text-warning' : active ? 'text-primary' : 'text-success');
+    status.className = 'small ' + ((job.failed || job.sampling_shortfall || job.sampling_unknown) ? 'text-warning' : active ? 'text-primary' : 'text-success');
     status.replaceChildren();
     const summary = document.createElement('div');
     summary.textContent = 'Verification ' + job.status.replace('_', ' ') + ': ' + job.verified + ' verified, ' + job.skipped + ' already verified/excluded, ' + job.failed + ' need attention; ' + (job.queued + job.processing) + ' remaining of ' + job.total + '.' + (active ? ' You may close this page; processing continues in the background.' : ' Reload to refresh encounter badges.');
     status.appendChild(summary);
+    if (job.sampling_requested || job.sampling_unknown) {
+      const sampling = document.createElement('div');
+      sampling.textContent = 'Negative controls: ' + job.sampling_selected + '/' + job.sampling_requested + ' assigned for tracked quotas; ' + job.sampling_shortfall + ' short.' + (job.sampling_busy ? ' Some candidates are busy; retry sampling later.' : '') + (job.sampling_unknown ? ' ' + job.sampling_unknown + ' unresolved quotas need reconciliation; their selected counts are unknown.' : '');
+      status.appendChild(sampling);
+    }
+    const dateDetails = document.createElement('details');
+    const dateSummary = document.createElement('summary');
+    dateSummary.textContent = 'Date details (' + (job.dates || []).length + ')';
+    dateDetails.appendChild(dateSummary);
     (job.dates || []).forEach(function (day) {
       const row = document.createElement('div');
       row.textContent = day.date + ': ' + day.verified + ' verified, ' + day.skipped + ' skipped, ' + day.failed + ' need attention, ' + (day.queued + day.processing) + ' remaining.';
-      status.appendChild(row);
+      dateDetails.appendChild(row);
     });
+    if (job.dates && job.dates.length) status.appendChild(dateDetails);
     if (job.errors && job.errors.length) {
       const details = document.createElement('details');
       const label = document.createElement('summary');
@@ -513,6 +523,12 @@
     try {
       const job = await verificationJson(status.dataset.latestUrl);
       if (!job || !status.isConnected || verificationSubmitting) return;
+      if (job.status !== 'queued' && job.status !== 'processing' && !job.failed && !job.sampling_shortfall && !job.sampling_unknown) {
+        status.className = 'small text-muted d-none';
+        status.replaceChildren();
+        verificationButtons(false);
+        return;
+      }
       if (showVerificationJob(job, status)) verificationPoller = window.setTimeout(function () { pollVerification(job.status_url, status); }, 2000);
     } catch (error) {
       status.className = 'small text-warning';

@@ -207,3 +207,16 @@ def test_background_actions_render_on_full_and_workspace_pages(job_runtime, auth
         assert b'data-selection=\'{"month": "2023-10"}\'' in response.data
         assert b"data-latest-url=" in response.data
         assert b"This does not run WAI inference." in response.data
+
+
+def test_sampling_rollup_distinguishes_known_shortage_from_unknown_history():
+    import json
+    from types import SimpleNamespace
+    job = SimpleNamespace(token="sampling-summary", project_id=3, status="done", error=None, items=[SimpleNamespace(state="ok", source_uuid="encounter", detail=json.dumps({"capture_date": "2026-11-30", "outcome": "verified", "sampling": [
+        {"requested": 2, "selected": 1, "shortfall": 1, "reason": "candidates_busy"},
+        {"requested": 3, "selected": None, "shortfall": None, "reason": "legacy_unattributed"},
+    ]}))])
+    result = jobs._serialize(job)
+    assert result.verified == 1 and result.failed == 0
+    assert result.sampling_requested == 2 and result.sampling_selected == 1 and result.sampling_shortfall == 1
+    assert result.sampling_unknown == 1 and result.sampling_busy == 1

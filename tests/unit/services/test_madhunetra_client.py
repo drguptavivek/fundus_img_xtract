@@ -52,6 +52,7 @@ def test_presign_uses_token_scheme_and_submit_timeout():
     client.submit(request_id="abc", patient={"patient_id": "p", "age": 2}, images=[])
 
     assert session.calls[0][2]["headers"]["Authorization"] == "Token secret"
+    assert all(call[2]["headers"]["User-Agent"] == "FundusImageXtract/1.0" for call in session.calls)
     assert session.calls[1][2]["timeout"] == 180
 
 

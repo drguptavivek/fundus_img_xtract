@@ -11,6 +11,7 @@ import requests
 PRESIGN_TIMEOUT_SECONDS = 30
 UPLOAD_TIMEOUT_SECONDS = 60
 SUBMIT_TIMEOUT_SECONDS = 180
+API_USER_AGENT = "FundusImageXtract/1.0"
 # Presign is cheap and idempotent - it reserves upload URLs against a request_id
 # that is already durable - so one short retry absorbs a dropped connection
 # without risking a duplicate screening.
@@ -34,7 +35,7 @@ class MadhuNetrAIError(RuntimeError):
 
 
 def _api_headers(token: str) -> dict[str, str]:
-    return {"Authorization": f"Token {token}", "Content-Type": "application/json"}
+    return {"Authorization": f"Token {token}", "Content-Type": "application/json", "User-Agent": API_USER_AGENT}
 
 
 def _response_payload(response: requests.Response) -> dict[str, Any]:

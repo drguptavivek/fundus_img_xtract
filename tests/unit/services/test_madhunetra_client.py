@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import requests
+import pytest
 
 from models import AIModelIntegration
 from services.madhunetra_client import MadhuNetrAIClient, MadhuNetrAIError
@@ -80,6 +81,27 @@ def test_authentication_error_uses_stable_code():
         assert "secret" not in str(exc)
     else:
         raise AssertionError("expected authentication error")
+
+
+def test_upload_forwards_all_presign_headers_on_every_attempt():
+    headers = {"x-ms-blob-type": "BlockBlob", "x-ms-blob-content-type": "image/jpeg", "x-provider-future": "value", "content-type": "image/png"}
+    session = Session(puts=[Response(503), Response(201)])
+    client = MadhuNetrAIClient(base_url="https://wai.example", token="api-secret", session=session, sleep=lambda _: None)
+    assert client.upload(upload_url="https://storage.example/signed", content_type="image/jpeg", image_bytes=b"image", headers=headers) == 2
+    for _, _, kwargs in session.calls:
+        assert kwargs["headers"] == headers
+        assert "Authorization" not in kwargs["headers"]
+    assert headers["content-type"] == "image/png"
+
+
+def test_upload_rejects_missing_required_header_response():
+    session = Session(puts=[Response(400)])
+    client = MadhuNetrAIClient(base_url="https://wai.example", token="secret", session=session)
+    with pytest.raises(MadhuNetrAIError) as error:
+        client.upload(upload_url="https://storage.example/signed", content_type="image/jpeg", image_bytes=b"image")
+    assert error.value.status_code == 400
+    assert error.value.code == "upload_failed"
+    assert len(session.calls) == 1
 
 
 def test_submit_timeout_does_not_include_request_or_secret_in_error():

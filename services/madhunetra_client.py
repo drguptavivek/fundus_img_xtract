@@ -116,8 +116,10 @@ class MadhuNetrAIClient:
             "presign", "network_error", "MadhuNetrAI presign request failed", retryable=True
         )
 
-    def upload(self, *, upload_url: str, content_type: str, image_bytes: bytes) -> int:
+    def upload(self, *, upload_url: str, content_type: str, image_bytes: bytes, headers: dict[str, str] | None = None) -> int:
         """Upload one image, retrying only its transient failures after 3s and 5s."""
+        upload_headers = requests.structures.CaseInsensitiveDict({"Content-Type": content_type})
+        upload_headers.update(headers or {})
         attempts = 0
         delays = (0, *UPLOAD_RETRY_DELAYS_SECONDS)
         for delay in delays:
@@ -127,7 +129,7 @@ class MadhuNetrAIClient:
             try:
                 response = self._session.put(
                     upload_url,
-                    headers={"Content-Type": content_type},
+                    headers=dict(upload_headers),
                     data=image_bytes,
                     timeout=UPLOAD_TIMEOUT_SECONDS,
                 )

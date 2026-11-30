@@ -23,8 +23,11 @@ from services.wai_api_statistics import build_filters, get_encounter_results, ge
 class Client:
     def __init__(self):
         self.submit_calls = 0
+        self.presign_calls = 0
+        self.upload_calls = 0
 
     def presign(self, *, request_id, images):
+        self.presign_calls += 1
         return {
             "request_id": request_id,
             "uploads": [
@@ -34,13 +37,19 @@ class Client:
                     "original_filename": row["original_filename"],
                     "content_type": "image/jpeg",
                     "upload_url": f"https://storage.example/{index}?signature=secret",
+                    "headers": {"x-ms-blob-type": "BlockBlob", "x-provider-generation": str(self.presign_calls)},
                 }
                 for index, row in enumerate(images, start=1)
             ],
         }
 
     def upload(self, **kwargs):
-        assert set(kwargs) == {"upload_url", "content_type", "image_bytes"}
+        assert set(kwargs) == {"upload_url", "content_type", "image_bytes", "headers"}
+        assert kwargs["headers"] == {"x-ms-blob-type": "BlockBlob", "x-provider-generation": str(self.presign_calls)}
+        self.upload_calls += 1
+        if self.upload_calls == 1:
+            from services.madhunetra_client import MadhuNetrAIError
+            raise MadhuNetrAIError("upload", "upload_failed", "Expired upload URL", status_code=403)
         return 1
 
     def submit(self, *, request_id, patient, images):

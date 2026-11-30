@@ -441,7 +441,8 @@ def run_encounter_inference(
                 raise EncounterInferenceError("invalid_response", "Presign response changed image eye, content type, or key.")
             try:
                 attempt_counts[eligible.image_id] = remote.upload(
-                    upload_url=str(upload["upload_url"]), content_type=eligible.content_type, image_bytes=image_bytes[eligible.image_id]
+                    upload_url=str(upload["upload_url"]), content_type=eligible.content_type, image_bytes=image_bytes[eligible.image_id],
+                    headers=upload.get("headers"),
                 )
             except MadhuNetrAIError as exc:
                 if exc.status_code != 403:
@@ -453,7 +454,8 @@ def run_encounter_inference(
                 if not upload:
                     raise EncounterInferenceError("invalid_response", "Refreshed Presign response omitted an existing key.")
                 attempt_counts[eligible.image_id] = 1 + remote.upload(
-                    upload_url=str(upload["upload_url"]), content_type=eligible.content_type, image_bytes=image_bytes[eligible.image_id]
+                    upload_url=str(upload["upload_url"]), content_type=eligible.content_type, image_bytes=image_bytes[eligible.image_id],
+                    headers=upload.get("headers"),
                 )
             submit_images.append({"key": str(upload["key"]), "eye": eligible.eye, "original_filename": eligible.filename})
 

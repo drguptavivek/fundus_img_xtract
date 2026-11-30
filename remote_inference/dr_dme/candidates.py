@@ -185,7 +185,7 @@ def list_candidates(db, *, filters: CandidateFilters, user: Any) -> CandidatePag
     image_count = 0
     for encounter in encounters:
         run = run_by_encounter.get(encounter.id)
-        if run is not None and not filters.include_prior:
+        if run is not None and run.status != "failed" and not filters.include_prior:
             continue
         report = _dr_report_summary(encounter)
         if filters.dr_report == "present" and report is None:

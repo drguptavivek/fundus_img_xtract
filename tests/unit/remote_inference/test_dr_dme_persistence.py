@@ -16,6 +16,7 @@ from remote_inference.models import (
     EncounterAIInferenceRun,
     EncounterAIOutputTarget,
     EncounterAITargetResult,
+    ProjectEncounterAIWorkflow,
 )
 from services.wai_api_statistics import build_filters, get_encounter_results, get_image_results
 
@@ -125,6 +126,8 @@ def test_encounter_response_persists_two_target_grades_and_reuses_report(
     project = Project(title=f"MadhuNetrAI {uuid4()}", code=f"MDN{str(uuid4())[:8]}", active=True)
     db_session.add(project)
     db_session.flush()
+    from project_configuration.models import ProjectLabUnit
+    db_session.add(ProjectLabUnit(project_id=project.id, lab_unit_id=core_test_data["lab_unit"].id, active=True))
     encounter = PatientEncounters(
         name="MadhuNetrAI test",
         patient_id="UHID-123",
@@ -167,6 +170,19 @@ def test_encounter_response_persists_two_target_grades_and_reuses_report(
         presign_response_json={"request_id": encounter.uuid, "uploads": [{"key": "stale-key"}]},
     )
     db_session.add(failed_run)
+    db_session.add(ProjectEncounterAIWorkflow(project_id=project.id, ai_model_id=integration.ai_model_id, manual_enabled=True, active=True))
+    db_session.flush()
+    from remote_inference.dr_dme import CandidateFilters, list_candidates
+    filters = CandidateFilters(project_id=project.id)
+    for status in ("failed", "queued", "presigning", "uploading", "submitting", "success", "partial"):
+        failed_run.status = status
+        db_session.flush()
+        candidates = list_candidates(db_session, filters=filters, user=AdminUser())
+        assert candidates.encounter_count == (1 if status == "failed" else 0)
+        prior = list_candidates(db_session, filters=CandidateFilters(project_id=project.id, include_prior=True), user=AdminUser())
+        assert prior.encounter_count == 1
+        assert prior.rows[0]["run_status"] == status
+    failed_run.status = "failed"
     db_session.flush()
     stale_image_result = EncounterAIImageResult(
         run_id=failed_run.id,

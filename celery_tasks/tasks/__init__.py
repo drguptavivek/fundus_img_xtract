@@ -50,6 +50,7 @@ def _import_maintenance():
     from . import iitk_tasks  # noqa: F401
 
 def _import_ocr():
+    from . import cve_tasks  # noqa: F401
     from . import metadata_tasks  # noqa: F401
     from . import pii_tasks  # noqa: F401
     from . import zip_tasks  # noqa: F401

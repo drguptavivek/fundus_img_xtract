@@ -268,6 +268,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Application Routes](docs/routes.md) - Comprehensive documentation for all application routes
 - [Email System](docs/10-DEVELOP/Email.md) - Comprehensive email functionality documentation
 - [Internal Security Review API and Dashboards](docs/API/security/README.md) - Admin sync activity, IP/account blocks, incident history, offline GeoIP and deployed mitigation status
+- [Admin Security and CVE Scans](docs/API/admin/security.md) - Runtime-specific web/general/OCR dependency scanning and admin security endpoints
 - [Security](docs/09-Security/Security.md) - authentication, authorization, and security features
 - [JavaScript Guidance](docs/10-DEVELOP/JavaScript_Guidance.md) - Authentication, CSRF protection, file organization, and template integration
 - [Logging System](docs/10-DEVELOP/logging.md) - Complete logging infrastructure with dedicated loggers, debug mode, and configuration
@@ -323,7 +324,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Module Integration Guide](docs/04-Grade/module_integration_guide.md) - Integration patterns for grading module
 
 ### Utilities (`docs/10-DEVELOP/Utilities/`)
-- [Host Backup Commands](docs/10-DEVELOP/database-backups.md) - Full and database-only backups, output files, integrity checks, and progress
+- [Host Backup Commands](docs/10-DEVELOP/database-backups.md) - Manual and scheduled DB/source/config backups at 00:01 UTC, daily/weekly/monthly/yearly retention, integrity checks, and progress
 - [Utilities Overview](docs/10-DEVELOP/Utilities/00-utility_locations.md) - Complete listing of all utility functions and modules
 - [Utilities by Category](docs/10-DEVELOP/Utilities/01-overview_of_all_utils.md) - Categorization of utilities by functionality
 

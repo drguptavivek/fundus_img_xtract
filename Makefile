@@ -157,6 +157,22 @@ backup: ## Back up the database and app code on the host.
 backup-db: ## Back up only the database on the host.
 	uv run scripts/backup_db.py --db-only
 
+.PHONY: backup-scheduled backup-plan backup-status backup-retention-preview backup-schedule-install
+backup-scheduled: ## Run verified DB/config backup, promote tiers, and apply approved retention.
+	uv run scripts/scheduled_backup.py run
+
+backup-plan: ## Preview scheduled backup scope and retention without creating backups.
+	uv run scripts/scheduled_backup.py plan
+
+backup-status: ## Show the last scheduled backup result and available tiers.
+	uv run scripts/scheduled_backup.py status
+
+backup-retention-preview: ## Show expired managed backup sets without deleting anything.
+	uv run scripts/scheduled_backup.py retention-preview
+
+backup-schedule-install: ## Install the daily 00:01 UTC backup in the current user's crontab.
+	uv run scripts/scheduled_backup.py install-cron
+
 .PHONY: alembic-head alembic-heads
 alembic-head: alembic-heads ## Alias for alembic-heads.
 

@@ -273,3 +273,7 @@ Returns the update instructions view for the latest completed scan.
 
 - `POST /admin/change-password`, `POST /admin/api/security/cves/refresh`, and `POST /admin/api/security/package-updates/refresh` are browser mutations and must include CSRF.
 - The GET report and history endpoints do not require CSRF.
+
+## CVE worker coverage
+
+On-demand scans from the CVE admin page run in the web runtime and are dispatched to general/default and OCR/metadata worker queues. Both worker profiles register `run_cve_scan_task`; each queued request passes its source and expected runtime profile so a mismatched worker skips rather than mislabels a scan. After deploying task-registration changes, restart the OCR worker before retrying an OCR scan previously discarded as unregistered.

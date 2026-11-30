@@ -42,10 +42,22 @@ APP_BACKUP_EXCLUDED_ROOTS = frozenset(
         "files",
         "logs",
         "tmp",
+        "scratchpad",
+        ".aws",
+        ".ssh",
+        ".codex",
+        ".agents",
     }
 )
-APP_BACKUP_EXCLUDED_DIR_NAMES = frozenset({"__pycache__"})
+APP_BACKUP_EXCLUDED_DIR_NAMES = frozenset({
+    "__pycache__", ".git", ".venv", "venv", "node_modules", ".dart_tool",
+    "build", "dist", ".gradle", ".pub-cache", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
 PROGRESS_INTERVAL_SECONDS = 15
+APP_SOURCE_EXCLUDED_ROOT_SUFFIXES = frozenset({
+    ".sql", ".csv", ".xls", ".xlsx", ".parquet", ".arrow", ".duckdb", ".sqlite", ".sqlite3", ".db",
+    ".zip", ".gz", ".tgz", ".7z", ".rar", ".bak", ".onnx", ".pt", ".pth", ".h5", ".hdf5", ".tflite",
+})
 
 
 def format_file_size(size_bytes):
@@ -113,6 +125,8 @@ def is_app_backup_excluded(member_name, repo_name):
         return False
     if parts[0] in APP_BACKUP_EXCLUDED_ROOTS:
         return True
+    if parts[0] == ".beads" and len(parts) > 1 and parts[1] not in {"config.yaml", "metadata.json", "issues.jsonl"}:
+        return True
     return any(part in APP_BACKUP_EXCLUDED_DIR_NAMES for part in parts)
 
 def create_postgresql_backup(backup_dir, timestamp):
@@ -166,7 +180,7 @@ def create_postgresql_backup(backup_dir, timestamp):
             os.remove(tar_path)
         return None
 
-def create_app_backup(backup_dir, timestamp):
+def create_app_backup(backup_dir, timestamp, *, include_env=True, source_only=False):
     """Create tar.gz backup of app code while excluding local runtime data."""
     tar_filename = f"backup_{timestamp}_app.tar.gz"
     tar_path = backup_dir / tar_filename
@@ -177,6 +191,12 @@ def create_app_backup(backup_dir, timestamp):
     def tar_filter(tarinfo):
         if is_app_backup_excluded(tarinfo.name, repo_name):
             return None
+        if not include_env and PurePosixPath(tarinfo.name).name.endswith(".env"):
+            return None
+        if source_only:
+            member = PurePosixPath(tarinfo.name)
+            if len(member.parts) == 2 and member.suffix.lower() in APP_SOURCE_EXCLUDED_ROOT_SUFFIXES:
+                return None
         return tarinfo
 
     try:

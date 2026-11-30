@@ -41,6 +41,7 @@ def _dispatch_cve_scans(scan_type: str, user_id: int | None) -> list[dict]:
     for target in targets:
         task = run_cve_scan_task.apply_async(
             args=(scan_type, user_id),
+            kwargs={"source_profile": target["source_profile"], "expected_profile": target["expected_profile"]},
             queue=target["queue"],
         )
         dispatched.append(

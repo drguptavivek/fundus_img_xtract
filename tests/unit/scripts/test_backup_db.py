@@ -96,3 +96,47 @@ def test_database_only_failure_exits_nonzero_without_app_backup(tmp_path, monkey
         backup_db.main(["--db-only"])
     assert error.value.code == 1
     assert not list((tmp_path / "backups").glob("*_checksums.md5"))
+
+
+@pytest.mark.parametrize("member", ["project/.git/objects/pack/data", "project/apps/mobile/.git/objects/data", "project/apps/mobile/build/output", "project/web/node_modules/lib/data", "project/.venv/bin/python", "project/.beads/dolt/data", "project/scratchpad/dump.sql"])
+def test_app_backup_excludes_heavy_and_runtime_paths(member):
+    assert backup_db.is_app_backup_excluded(member, "project")
+
+
+def test_app_backup_keeps_source_and_tracked_beads_export():
+    assert not backup_db.is_app_backup_excluded("project/app.py", "project")
+    assert not backup_db.is_app_backup_excluded("project/apps/mobile/lib/main.dart", "project")
+    assert not backup_db.is_app_backup_excluded("project/.beads/issues.jsonl", "project")
+
+
+
+def test_source_only_archive_omits_media_data_history_and_secrets(tmp_path, monkeypatch):
+    repo = tmp_path / "project"
+    source = repo / "scripts"
+    source.mkdir(parents=True)
+    (repo / "app.py").write_text("pass")
+    (source / "schema.sql").write_text("-- required source migration")
+    for name in ["export.xlsx", "model.onnx", "test_backup.sql", "deploy.secrets.env"]:
+        (repo / name).write_text("excluded")
+    for folder in [".git/objects", "apps/mobile/build", "web/node_modules", "files"]:
+        path = repo / folder
+        path.mkdir(parents=True)
+        (path / "data").write_text("excluded")
+    (repo / "files" / "patient.jpg").write_bytes(b"clinical image")
+    (repo / "files" / "report.pdf").write_bytes(b"clinical PDF")
+    static = repo / "static"
+    static.mkdir()
+    (static / "logo.png").write_bytes(b"application logo")
+    (static / "favicon.png").write_bytes(b"application icon")
+    output = tmp_path / "output"
+    output.mkdir()
+    monkeypatch.setattr(backup_db, "__file__", str(source / "backup_db.py"))
+    result = backup_db.create_app_backup(output, "20261130_000100", include_env=False, source_only=True)
+    import tarfile
+    with tarfile.open(result) as archive:
+        members = set(archive.getnames())
+    assert "project/app.py" in members
+    assert "project/scripts/schema.sql" in members
+    assert "project/static/logo.png" in members
+    assert "project/static/favicon.png" in members
+    assert not any(name.endswith(("patient.jpg", "report.pdf", "export.xlsx", "model.onnx", "test_backup.sql", "deploy.secrets.env", "/data")) for name in members)

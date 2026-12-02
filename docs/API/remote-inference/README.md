@@ -134,3 +134,30 @@ The browser status page exposes this operation as **Resume interrupted batch** o
 Roles: `admin`, `local_admin`, or `data_manager`. The response contains at most the latest 10 EncounterSet Wadhwani jobs for the project, restricted to the caller's accessible lab units. Each row contains the job token, timestamps, state counts, and `status_url`.
 
 The endpoint returns JSON by default. An HTMX request with `HX-Request: true` returns the recent-jobs modal fragment used by `/uploads/encountersets/wadhwani_inference`.
+
+## DR/DME provider HTTP diagnostics
+
+The MadhuNetrAI client writes `madhunetrai_http` JSON events to the existing rotating
+`/app/logs/wai.log` for every presign POST, storage PUT, and inference POST, including
+retries. Each event has a client `trace_id`, encounter `request_id`, stage, attempt,
+method and URL. Request events include headers, JSON and timeout; response events
+include HTTP status, headers, body and elapsed milliseconds. Transport failures
+include exception type and sanitized message. No extra provider requests are made.
+
+API URLs retain their exact path. Signed upload URL query strings, authorization,
+cookies, patient data and original filenames are redacted, including known patient
+values echoed in error text. Image bodies are represented by byte count and SHA256,
+never pixels. JSON error/detail fields and non-JSON error bodies are captured;
+bodies/errors over 32,768 serialized characters have an explicit truncation marker.
+Logs contain clinical output and storage keys: restrict access and review before
+sharing with the provider. Existing `wai.log` rotation/retention still applies.
+
+After deploying the client change, restart `celery-general-worker` with operator
+approval before submitting an encounter. Follow its trace using its EncounterSet UUID:
+
+```bash
+docker compose exec -T web sh -c 'tail -F /app/logs/wai.log' | rg --line-buffered 'YOUR-ENCOUNTERSET-UUID'
+```
+
+Earlier completed attempts cannot be reconstructed from these new events. This is
+internal logging only; the project REST API contract is unchanged.

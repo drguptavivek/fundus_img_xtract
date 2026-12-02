@@ -1,0 +1,142 @@
+# Manual WAI inference for legacy ZIP encounters
+
+The **Upload → Legacy ZIP WAI inference** page at
+`/uploads/legacy-zips/wadhwani_inference` processes existing classical ZIP encounters
+without assigning a project or converting their images. It also links from the
+project WAI page. This feature has no ingestion hook, Beat schedule, automatic
+submission, or mass selection beyond the current page (maximum 25 encounters).
+
+## Eligibility and image selection
+
+Only encounters with a ZIP, `is_set_based=false`, `project_id=NULL` and
+`encounter_verified_status=verified` can run. ZIP verification is the authoritative
+OD/OS review. Send every `encounter_files` image; missing/known macula or disc focus
+never excludes an image. Unknown OD/OS, unsupported format or inconsistent
+parent/image lab/hospital lineage blocks the encounter with an explicit reason.
+No image is silently skipped. JPEG and PNG are supported.
+
+DR/DME additionally requires an enabled integration, valid output mappings,
+patient identifier (1–30 characters), known age (0–120), known sex
+(`male`, `female`, `other`), and at most ten images per eye. Images are submitted
+together under the original encounter UUID. More than ten images per eye blocks
+DR/DME rather than splitting or truncating. A single assessed eye is allowed;
+missing images never imply monocular status. Legacy patient age/sex may be entered
+on the page when known; they are stored in encounter metadata with actor/time.
+Do not fabricate patient metadata to satisfy the provider.
+
+Glaucoma submits every selected encounter image through the existing per-image
+WAI client. Unknown focus is omitted from the provider manifest. Existing glaucoma
+image tasks are reused; missing tasks are created against the original image and
+Lab Unit. Patient age/sex are not glaucoma prerequisites. No existing human grade
+is modified. Successful DR/DME runs and glaucoma AI grades are reused; the page
+retries failures and does not expose forced regrading.
+
+## Authentication, scope and CSRF
+
+All endpoints require an authenticated active session. System admins can process
+classical ZIPs across valid labs. Other callers use existing classical uploader /
+optometrist lab assignments or local-admin/data-manager hospital scope. Project
+roles, including project PI, do not grant access to unassigned legacy records.
+Parent and child lineage is checked. Workers reload the account, scope and
+verification before execution; glaucoma rechecks between images. Out-of-scope
+encounters/jobs return 404; inactive accounts return 403.
+
+POST/PATCH require `X-CSRFToken` from the normal session. GET needs no CSRF token.
+These endpoints return JSON, not HTMX fragments. The page calls the same APIs.
+
+## Candidate API
+
+`GET /api/remote-inference/legacy-zips/candidates`
+
+Optional query parameters:
+
+- `start`, `end`: inclusive **capture** dates in `YYYY-MM-DD`.
+- `lab_id`: one permitted Lab Unit ID.
+- `page`: positive integer; pages contain at most 25 encounters.
+- `workflow`: `dr_dme` (default) or `glaucoma`, for status filtering.
+- `status`: `all` (default), `pending`, `failed`, `success`.
+
+Returns `success`, `rows`, `page`, `page_size`, `total`, and permitted `labs`.
+Each row contains `id`, `uuid`, `capture_date`, lab name, image count, eye counts,
+known age/sex, verification URL and per-model `eligible`, `issues`, and `status`.
+DR/DME includes report ID, stored error and per-image target grades when available;
+glaucoma includes the number of graded images. A partial successful DR/DME report
+counts as complete for filtering and is reused. Glaucoma complete requires an AI
+grade for every image for the currently linked model; partial encounters remain
+pending unless an ungraded image has a recorded failure. Invalid filters return
+400. Candidate reads never call a provider or create tasks.
+
+## Patient metadata
+
+`PATCH /api/remote-inference/legacy-zips/encounters/<id>/patient-metadata`
+
+```json
+{"age": 63, "sex": "female"}
+```
+
+Age is age at capture, not current age. Only these two keys are accepted; malformed
+or unknown values return 400. This edits the original encounter's metadata using
+the same scope as candidate access, preserving unrelated metadata. Returns
+`{"success": true}`. It does not verify the ZIP or change eye labels.
+
+## Queue a selected batch
+
+`POST /api/remote-inference/legacy-zips/jobs`
+
+```json
+{"encounter_ids": [123, 124], "workflows": ["dr_dme", "glaucoma"]}
+```
+
+Select 1–25 distinct integer IDs and one or both workflows. Both must be eligible
+when both are requested. Ineligible selection returns 409 with the reason; no
+partial subset is queued. Invalid request shape returns 400. Returns HTTP 202:
+
+```json
+{"success": true, "token": "...", "status_url": "/api/remote-inference/legacy-zips/jobs/..."}
+```
+
+An existing active job by the same actor is returned instead of creating another.
+Overlapping active jobs by another actor are rejected with 409. Broker failure
+records a failed job and returns 503, allowing a new submission. There is one
+job item per encounter/workflow. A failure in DR/DME does not prevent the glaucoma
+item from running. Successes retain their native inference results and AI grades.
+
+Example from a browser session:
+
+```javascript
+await fetch('/api/remote-inference/legacy-zips/jobs', {
+  method: 'POST', credentials: 'same-origin',
+  headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+  body: JSON.stringify({encounter_ids: [123], workflows: ['glaucoma']})
+});
+```
+
+## Read progress and results
+
+`GET /api/remote-inference/legacy-zips/jobs/<token>`
+
+Returns `success` and `job`: token, status (`queued`, `processing`, `done`, `partial`,
+`error`), error summary and items (encounter UUID, workflow, state, result/error
+details). Only the owner or an admin may read it, and current encounter scope is
+rechecked. The browser polls while active and remembers the last job within the
+browser tab. You may leave the page after acceptance. Reload the candidate list
+for stored result summaries. DR/DME ZIP results also appear in WAI API Statistics.
+
+Normal error summaries remain in `wai.log`; the temporary verbose DR/DME HTTP
+request/response tracer has been removed. Original signed URLs, tokens, patient
+payloads and full HTTP bodies are not logged by that tracer anymore. Already
+written historical logs are not deleted by this change.
+
+## Deployment and migration
+
+Migration `a6d7e8f90123` adds an optional legacy `encounter_file_id` to DR/DME image
+results with a foreign key, unique run/image constraint and exactly-one-source
+check. Existing EncounterSet results keep their original linkage. The unified WAI
+analytics view now includes both image sources. Upgrade/downgrade are idempotent;
+downgrade refuses to discard legacy inference results. It is tested on `test-db`.
+
+Deploy through an operator-approved web restart (which runs Alembic) followed by
+`celery-general-worker` restart. This also activates removal of verbose logging.
+There are no automatic provider calls on deployment. Start with one verified ZIP
+and inspect its result before submitting more. Provider `grading_failed` responses
+remain provider errors; local support cannot guarantee upstream model success.

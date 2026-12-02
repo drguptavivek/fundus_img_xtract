@@ -226,7 +226,8 @@ class EncounterAIImageResult(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("encounter_ai_inference_runs.id", ondelete="CASCADE"), nullable=False, index=True)
-    encounter_set_image_id: Mapped[int] = mapped_column(ForeignKey("encounter_set_images.id", ondelete="RESTRICT"), nullable=False, index=True)
+    encounter_set_image_id: Mapped[int | None] = mapped_column(ForeignKey("encounter_set_images.id", ondelete="RESTRICT"), nullable=True, index=True)
+    encounter_file_id: Mapped[int | None] = mapped_column(ForeignKey("encounter_files.id", ondelete="RESTRICT"), nullable=True, index=True)
     remote_key: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     submitted_eye: Mapped[str] = mapped_column(String(8), nullable=False)
     detected_eye: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -241,12 +242,15 @@ class EncounterAIImageResult(Base):
 
     run: Mapped["EncounterAIInferenceRun"] = relationship("EncounterAIInferenceRun", back_populates="image_results")
     encounter_set_image: Mapped["EncounterSetImage"] = relationship("EncounterSetImage")
+    encounter_file: Mapped["EncounterFile | None"] = relationship("EncounterFile")
     target_results: Mapped[list["EncounterAITargetResult"]] = relationship(
         "EncounterAITargetResult", back_populates="image_result", cascade="all, delete-orphan"
     )
 
     __table_args__ = (
         UniqueConstraint("run_id", "encounter_set_image_id", name="uq_encounter_ai_image_result"),
+        UniqueConstraint("run_id", "encounter_file_id", name="uq_encounter_ai_image_result_file"),
+        CheckConstraint("(encounter_set_image_id IS NOT NULL) <> (encounter_file_id IS NOT NULL)", name="ck_encounter_ai_image_one_source"),
         CheckConstraint("submitted_eye IN ('left','right')", name="ck_encounter_ai_image_submitted_eye"),
         CheckConstraint(
             "quality_state IN ('pending','gradable','ungradable','error')",

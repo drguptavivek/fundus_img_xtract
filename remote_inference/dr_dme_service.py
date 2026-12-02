@@ -17,6 +17,7 @@ from models import (
     BASE_DIR,
     DiseaseGrading,
     EncounterSetImage,
+    EncounterFile,
     Grade,
     GradingTask,
     PatientEncounters,
@@ -59,6 +60,7 @@ class EligibleImage:
     filename: str
     eye: str
     content_type: str
+    source: str = "encounter_set"
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,16 @@ def evaluate_encounter(encounter: PatientEncounters, *, require_verified: bool =
     sex = parsed_sex if parsed_sex in {"male", "female", "other"} else None
     if sex is None:
         issues.append("Patient sex must be male, female, or other.")
+
+    if encounter.zip_file_id and not encounter.is_set_based:
+        from remote_inference.legacy_zip.images import select_images
+        legacy_images, legacy_issues = select_images(encounter)
+        issues.extend(legacy_issues)
+        selected = tuple(EligibleImage(row.image_id, row.image_uuid, row.filename, row.eye, row.content_type, "legacy_zip") for row in legacy_images)
+        for eye in ("left", "right"):
+            if sum(row.eye == eye for row in selected) > 10:
+                issues.append(f"More than 10 {eye}-eye images are present; no images can be silently omitted.")
+        return EncounterEligibility(not issues, tuple(issues), selected, is_verified, is_monocular, age, sex)
 
     selected: list[EligibleImage] = []
     for image in sorted(encounter.encounter_set_images, key=lambda row: (row.spatial_position, row.id)):
@@ -348,11 +360,20 @@ def run_encounter_inference(
             .options(
                 selectinload(PatientEncounters.encounter_set_images).selectinload(EncounterSetImage.s3_config),
                 selectinload(PatientEncounters.encounter_set_attachments),
+                selectinload(PatientEncounters.encounter_files).selectinload(EncounterFile.s3_config),
+                selectinload(PatientEncounters.zip_file),
+                selectinload(PatientEncounters.lab_unit),
             )
             .where(PatientEncounters.id == encounter_id)
         ).scalar_one_or_none()
         if encounter is None:
             raise EncounterInferenceError("encounter_not_found", "EncounterSet was not found.")
+        legacy = bool(encounter.zip_file_id and not encounter.is_set_based)
+        if legacy:
+            if source != "manual" or requested_by_user_id is None:
+                raise EncounterInferenceError("manual_only", "Legacy ZIP inference requires an authorized manual submission.")
+            from remote_inference.legacy_zip.service import load_encounter
+            load_encounter(db, requested_by_user_id, encounter_id)
         # Verification is not a prerequisite for WAI inference, manual or automatic.
         eligibility = evaluate_encounter(encounter, require_verified=False)
         if not eligibility.eligible:
@@ -397,7 +418,7 @@ def run_encounter_inference(
         run.started_at = utcnow() if retrying_failed_run else (run.started_at or utcnow())
         run.config_snapshot_json = config
         manifest = [
-            {"image_id": row.image_id, "image_uuid": row.image_uuid, "original_filename": row.filename, "eye": row.eye, "content_type": row.content_type}
+            {"image_id": row.image_id, "image_uuid": row.image_uuid, "original_filename": row.filename, "eye": row.eye, "content_type": row.content_type, "source": row.source}
             for row in eligibility.images
         ]
         run.request_manifest_json = {"patient": _patient_payload(encounter), "images": manifest}
@@ -407,7 +428,7 @@ def run_encounter_inference(
         if existing is None or retrying_failed_run:
             for row in eligibility.images:
                 run.image_results.append(
-                    EncounterAIImageResult(encounter_set_image_id=row.image_id, submitted_eye=row.eye)
+                    EncounterAIImageResult(**({"encounter_file_id": row.image_id} if legacy else {"encounter_set_image_id": row.image_id}), submitted_eye=row.eye)
                 )
         db.flush()
         run_id = run.id
@@ -415,8 +436,17 @@ def run_encounter_inference(
         integration_id = integration.id
         base_url = integration.api_base_url
         token = integration.get_access_token() if client is None else None
-        image_rows = {image.id: image for image in encounter.encounter_set_images}
-        image_bytes = {row.image_id: _read_image_bytes(image_rows[row.image_id], row.filename) for row in eligibility.images}
+        image_rows = {image.id: image for image in (encounter.encounter_files if legacy else encounter.encounter_set_images)}
+        if legacy:
+            from services.wadhwani_glaucoma_inference import _read_encounter_image_bytes
+            image_bytes = {row.image_id: _read_encounter_image_bytes(image_rows[row.image_id], encounter.zip_file.upload_date, image_rows[row.image_id].s3_object_key) for row in eligibility.images}
+            for value in image_bytes.values():
+                with Image.open(BytesIO(value)) as opened:
+                    if opened.format not in {"JPEG", "PNG"}:
+                        raise EncounterInferenceError("invalid_image", "Legacy image is not a valid JPEG/PNG.")
+                    opened.verify()
+        else:
+            image_bytes = {row.image_id: _read_image_bytes(image_rows[row.image_id], row.filename) for row in eligibility.images}
         patient_payload = _patient_payload(encounter)
         presign_images = [{"original_filename": row.filename, "eye": row.eye} for row in eligibility.images]
 
@@ -430,7 +460,7 @@ def run_encounter_inference(
             run = db.get(EncounterAIInferenceRun, run_id)
             run.presign_response_json = _sanitized_presign(presigned)
             run.status = "uploading"
-            results = {row.encounter_set_image_id: row for row in run.image_results}
+            results = {(row.encounter_file_id if legacy else row.encounter_set_image_id): row for row in run.image_results}
             for eligible, upload in zip(eligibility.images, uploads, strict=True):
                 results[eligible.image_id].remote_key = upload.get("key")
 
@@ -463,7 +493,7 @@ def run_encounter_inference(
             run = db.get(EncounterAIInferenceRun, run_id)
             run.status = "submitting"
             for result in run.image_results:
-                result.upload_attempts = attempt_counts.get(result.encounter_set_image_id, 0)
+                result.upload_attempts = attempt_counts.get(result.encounter_file_id if legacy else result.encounter_set_image_id, 0)
         submitted = remote.submit(request_id=request_id, patient=patient_payload, images=submit_images)
         return _persist_response(run_id, submitted)
     except (MadhuNetrAIError, EncounterInferenceError) as exc:
@@ -557,9 +587,11 @@ def _persist_response(run_id: int, payload: dict[str, Any]) -> EncounterInferenc
 
 
 def _upsert_grade(db, run, image_result, target, mapped, raw_label, raw_score) -> Grade:
+    source_column = GradingTask.encounter_file_id if image_result.encounter_file_id else GradingTask.encounter_set_image_id
+    source_id = image_result.encounter_file_id or image_result.encounter_set_image_id
     task = db.execute(
         select(GradingTask).where(
-            GradingTask.encounter_set_image_id == image_result.encounter_set_image_id,
+            source_column == source_id,
             GradingTask.disease_id == target.disease_id,
             GradingTask.encounter_set_package_id.is_(None),
         )
@@ -567,7 +599,7 @@ def _upsert_grade(db, run, image_result, target, mapped, raw_label, raw_score) -
     if task is None:
         encounter = db.get(PatientEncounters, run.patient_encounter_id)
         task = GradingTask(
-            encounter_set_image_id=image_result.encounter_set_image_id,
+            **({"encounter_file_id": source_id} if image_result.encounter_file_id else {"encounter_set_image_id": source_id}),
             disease_id=target.disease_id,
             lab_unit_id=encounter.lab_unit_id,
             source_upload_profile_id=encounter.upload_profile_id,

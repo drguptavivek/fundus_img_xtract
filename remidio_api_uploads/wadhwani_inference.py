@@ -894,3 +894,15 @@ def _date_value(value: str):
 
 def _norm(value: Any) -> str:
     return str(value or "").strip().lower()
+
+
+@bp.route('/uploads/legacy-zips/wadhwani_inference', methods=['GET'])
+@login_required
+def legacy_zip_wadhwani_inference():
+    from remote_inference.legacy_zip.service import actor, LegacyError
+    try:
+        with get_db_session() as db:
+            actor(db, current_user.id)
+    except LegacyError as exc:
+        abort(exc.status)
+    return render_template('remidio_api_uploads/legacy_zip_wai.html')

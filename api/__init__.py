@@ -24,3 +24,4 @@ from . import web_reauthentication
 from . import security_incidents
 
 from . import encounter_set_verification
+from . import legacy_zip_inference

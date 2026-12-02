@@ -263,3 +263,10 @@ def run_madhunetra_dr_dme_batch_task(
         db_set_job_status(job_token, "partial")
     else:
         db_set_job_status(job_token, "done")
+
+
+@celery_app.task(name="celery_tasks.tasks.wadhwani_tasks.run_legacy_zip_wai_task", acks_late=True)
+def run_legacy_zip_wai_task(job_token: str, user_id: int | None = None, hospital_id: int | None = None):
+    """Only explicitly selected legacy ZIPs; never called by ingestion or Beat."""
+    from remote_inference.legacy_zip.service import process_job
+    process_job(job_token, user_id)

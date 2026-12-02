@@ -7,7 +7,6 @@ from typing import Any, Callable
 
 import requests
 
-from services.madhunetra_trace import HTTPTrace
 
 
 PRESIGN_TIMEOUT_SECONDS = 30
@@ -80,7 +79,6 @@ class MadhuNetrAIClient:
         self._token = token
         self._session = session or requests.Session()
         self._sleep = sleep
-        self._trace = HTTPTrace(token)
 
     def presign(self, *, request_id: str, images: list[dict[str, str]]) -> dict[str, Any]:
         """Reserve one upload URL per image, retrying only transient failures.
@@ -99,8 +97,8 @@ class MadhuNetrAIClient:
                 self._sleep(delay)
             attempts += 1
             try:
-                response = self._trace.request(
-                    self._session, "POST", f"{self.base_url}/api/inference/presign/", stage="presign",
+                response = self._session.post(
+                    f"{self.base_url}/api/inference/presign/",
                     headers=_api_headers(self._token),
                     json={"request_id": request_id, "images": images},
                     timeout=PRESIGN_TIMEOUT_SECONDS,
@@ -131,8 +129,8 @@ class MadhuNetrAIClient:
                 self._sleep(delay)
             attempts += 1
             try:
-                response = self._trace.request(
-                    self._session, "PUT", upload_url, stage="upload",
+                response = self._session.put(
+                    upload_url,
                     headers=dict(upload_headers),
                     data=image_bytes,
                     timeout=UPLOAD_TIMEOUT_SECONDS,
@@ -169,8 +167,8 @@ class MadhuNetrAIClient:
             if delay:
                 self._sleep(delay)
             try:
-                response = self._trace.request(
-                    self._session, "POST", f"{self.base_url}/api/inference/", stage="submit",
+                response = self._session.post(
+                    f"{self.base_url}/api/inference/",
                     headers=_api_headers(self._token),
                     json={"request_id": request_id, "patient": patient, "images": images},
                     timeout=SUBMIT_TIMEOUT_SECONDS,

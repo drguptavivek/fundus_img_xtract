@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Legacy ZIP WAI inference{% endblock %}
+{% block content %}
+<div id="legacy-wai" data-candidates-url="{{ url_for('fundus_api.legacy_zip_wai_candidates') }}" data-jobs-url="{{ url_for('fundus_api.legacy_zip_wai_create_job') }}" data-metadata-url="{{ url_for('fundus_api.legacy_zip_wai_patient_metadata', encounter_id=0) }}">
+  <h1 class="h3">Legacy ZIP WAI inference</h1>
+  <p>Manually process verified ZIP encounters without a project. All fundus images are included using their assessed OD/OS labels; disc/macula focus is optional. Unclear eye labels must be corrected in encounter verification.</p>
+  <div class="row g-2 align-items-end mb-3">
+    <div class="col-sm-3"><label class="form-label" for="legacy-start">Capture date from</label><input class="form-control" id="legacy-start" type="date"></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-end">Capture date to</label><input class="form-control" id="legacy-end" type="date"></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-workflow">Inference</label><select class="form-select" id="legacy-workflow"><option value="dr_dme">DR/DME</option><option value="glaucoma">Glaucoma</option><option value="both">DR/DME and glaucoma</option></select></div>
+    <div class="col-sm-3"><button type="button" class="btn btn-outline-primary" id="legacy-load">Load encounters</button></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-lab">Lab</label><select class="form-select" id="legacy-lab"><option value="">All permitted labs</option></select></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-status">Inference status</label><select class="form-select" id="legacy-status"><option value="all">All</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="success">Complete</option></select></div>
+    <div class="col-sm-6 small text-muted">Status filtering uses the selected model; when both are selected it uses DR/DME status. Existing successful results are reused.</div>
+  </div>
+  <div id="legacy-message" class="alert d-none" role="status"></div>
+  <div class="d-flex gap-2 align-items-center mb-2"><button type="button" class="btn btn-primary" id="legacy-run">Run selected encounters</button><span id="legacy-total" class="text-muted"></span></div>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th><input type="checkbox" id="legacy-all" class="form-check-input" aria-label="Select eligible encounters on this page"></th><th>Encounter / capture date</th><th>Lab / images</th><th>Patient metadata for DR/DME</th><th>Eligibility and results</th></tr></thead><tbody id="legacy-rows"></tbody></table></div>
+  <div class="d-flex gap-2 mb-3"><button type="button" id="legacy-prev" class="btn btn-outline-secondary">Previous</button><span id="legacy-page" class="align-self-center"></span><button type="button" id="legacy-next" class="btn btn-outline-secondary">Next</button></div>
+  <section id="legacy-progress" class="card d-none" aria-live="polite"><div class="card-body"><h2 class="h5">Batch progress</h2><p id="legacy-job-state"></p><ul id="legacy-job-items"></ul></div></section>
+</div>
+<script src="{{ url_for('static', filename='js/legacy-zip-wai.js') }}" defer></script>
+{% endblock %}

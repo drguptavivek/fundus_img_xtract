@@ -165,6 +165,25 @@ def test_remidio_sync_uses_data_manager_project_grants_not_uploader_assignments(
     assert can_sync_remidio(db_session, project_manager, project_id=project.id, lab_unit_id=lab_b.id)
 
 
+def test_remidio_admin_and_project_pi_access_stays_project_scoped(db_session, core_test_data):
+    lab = db_session.merge(core_test_data["lab_a1"])
+    own = _project(db_session, "PI_SYNC_OWN")
+    other = _project(db_session, "PI_SYNC_OTHER")
+    _configure(db_session, own, lab.id)
+    _configure(db_session, other, lab.id)
+    admin = _user(db_session, "sync_admin", "admin")
+    pi = _user(db_session, "sync_project_pi")
+    global_pi = _user(db_session, "sync_global_pi", "project_pi")
+    _project_grant(db_session, pi, own, "project_pi")
+    for project in (own, other):
+        assert can_sync_remidio(db_session, admin, project_id=project.id)
+        assert can_sync_remidio(db_session, admin, project_id=project.id, lab_unit_id=lab.id)
+    assert can_sync_remidio(db_session, pi, project_id=own.id)
+    assert can_sync_remidio(db_session, pi, project_id=own.id, lab_unit_id=lab.id)
+    assert not can_sync_remidio(db_session, pi, project_id=other.id)
+    assert not can_sync_remidio(db_session, global_pi, project_id=own.id)
+
+
 def test_project_upload_requires_role_and_exact_active_assignment(db_session, core_test_data):
     lab = db_session.merge(core_test_data["lab_a1"])
     project = _project(db_session, "UPLOAD")

@@ -13,7 +13,7 @@ from upload_profiles.image_task_routing import missing_image_task_routing_fields
 from .task_service import _active_encounter_set_type_config, _create_verified_encounter_set_tasks
 from .sampling import SamplingResult, summaries
 
-VERIFY_ROLES = frozenset({"verifier", "local_admin", "data_manager", "fileUploader", "optometrist", "field_optometrist", "field_ophthalmologist"})
+VERIFY_ROLES = frozenset({"verifier", "local_admin", "data_manager", "project_pi", "fileUploader", "optometrist", "field_optometrist", "field_ophthalmologist"})
 
 
 class VerificationError(ValueError):

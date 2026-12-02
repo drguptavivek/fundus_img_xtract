@@ -73,9 +73,9 @@ class VerificationJob:
 
 
 def _authorize(db, user, project_id: int) -> None:
-    # Matches the existing date/month action's project-wide data-manager gate.
+    # Shared gate for admins and project-wide PI/data-manager actions.
     if not user or not user.is_active or not can_sync_remidio(db, user, project_id=project_id):
-        raise VerificationError("Project-wide data-manager permission is required for bulk verification.", status=403)
+        raise VerificationError("Admin or project-wide PI/data-manager permission is required for bulk verification.", status=403)
 
 
 def _detail(item) -> dict:

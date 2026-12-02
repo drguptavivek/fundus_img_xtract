@@ -122,20 +122,22 @@ def can_view_wai_results(db, user, *, project_id: int, lab_unit_id: int | None =
 
 
 def can_sync_remidio(db, user, *, project_id: int, lab_unit_id: int | None = None) -> bool:
-    """Authorize automated Remidio syncs through project data-manager grants.
+    """Authorize admins, project PIs and scoped project data managers.
 
     Automated profiles intentionally have no uploader assignments. Whole-project
-    historical runs therefore require a project-wide data-manager grant; callers
+    historical runs require admin access or a project-wide PI/data-manager grant; callers
     checking one routed lab may also use an exact lab-scoped grant.
     """
     if not getattr(user, "is_authenticated", True):
         return False
     context = access_context(db, user)
+    if admin_scope(context).allowed:
+        return True
     if lab_unit_id is None:
-        return project_wide_scope(context, {"data_manager"}, project_id).allowed
+        return project_wide_scope(context, {"data_manager", PROJECT_PI}, project_id).allowed
     return project_scope(
         context,
-        {"data_manager"},
+        {"data_manager", PROJECT_PI},
         RecordScope.project(project_id=project_id, lab_unit_id=lab_unit_id),
     ).allowed
 

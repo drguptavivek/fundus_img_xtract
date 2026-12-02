@@ -39,14 +39,29 @@ def manager(db, data, username):
     return user
 
 
+def privileged_actor(db, data, username, privilege):
+    user = UserFactory.create_admin(db, username=username)
+    if privilege == "project_pi":
+        user.roles.clear()
+        role = db.scalar(select(Role).where(Role.name == "project_pi"))
+        if role is None:
+            role = Role(name="project_pi")
+            db.add(role)
+            db.flush()
+        db.add(ProjectRoleGrant(user_id=user.id, project_id=data["project"].id, role_id=role.id, scope_type="project", active=True))
+    db.flush()
+    return user
+
+
 def selection(data):
     return jobs.VerificationRequest.parse(data["project"].id, {"date": "2023-10-27"})
 
 
+@pytest.mark.parametrize("privilege", ["admin", "project_pi"])
 def test_api_creates_durable_job_reuses_active_and_reports_completion(
-    job_runtime, auth_client_factory, encounter_set_data, db_session, csrf_token
+    job_runtime, auth_client_factory, encounter_set_data, db_session, csrf_token, privilege
 ):
-    user = manager(db_session, encounter_set_data, "verification_job_admin")
+    user = privileged_actor(db_session, encounter_set_data, "verification_job_" + privilege, privilege)
     client = auth_client_factory(user)
     project_id = encounter_set_data["project"].id
     url = f"/api/projects/{project_id}/encounter-set-verification-jobs"
@@ -195,8 +210,9 @@ def test_lab_scoped_manager_cannot_queue_project_wide_verification(job_runtime, 
     assert not job_runtime
 
 
-def test_background_actions_render_on_full_and_workspace_pages(job_runtime, auth_client_factory, encounter_set_data, db_session):
-    user = manager(db_session, encounter_set_data, "verification_render_background")
+@pytest.mark.parametrize("privilege", ["admin", "project_pi"])
+def test_background_actions_render_on_full_and_workspace_pages(job_runtime, auth_client_factory, encounter_set_data, db_session, privilege):
+    user = privileged_actor(db_session, encounter_set_data, "verification_render_" + privilege, privilege)
     client = auth_client_factory(user)
     query = {"project_id": encounter_set_data["project"].id, "month": "2023-10", "date": "2023-10-27"}
     for path in ["/uploads/encountersets/browse", "/uploads/encountersets/browse/workspace"]:

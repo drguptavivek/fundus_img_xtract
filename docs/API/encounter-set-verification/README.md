@@ -4,9 +4,9 @@ The EncounterSet browser's **Verify all date** and **Verify all month** actions 
 
 ## Authorization and scope
 
-All endpoints require an authenticated, active session. The caller must hold a project-wide `data_manager` role grant, matching the existing project-actions menu. A global role alone, including `admin`, does not replace that grant. Encounter selection and each worker mutation also apply the normal verification roles and project/lab scoping. The worker reloads the initiating account and rechecks its current permissions for each encounter. Revocation, disabled accounts, deleted encounters, or changed project lineage produce an item error rather than a mutation.
+All endpoints require an authenticated, active session. The caller must be a system `admin` or hold an active project-wide `project_pi` or `data_manager` role grant for the selected project, matching the project-actions menu. A global PI/data-manager role alone does not replace the project grant; lab-scoped grants cannot queue whole-project jobs. Encounter selection and each worker mutation also apply the normal verification roles and project/lab scoping. The worker reloads the initiating account and rechecks its current permissions for each encounter. Revocation, disabled accounts, deleted encounters, or changed project lineage produce an item error rather than a mutation.
 
-Job status is available to the initiating user, or an admin who independently satisfies the project's data-manager requirement. Other users receive 404. Date/month selection is performed server-side; clients cannot supply arbitrary encounter IDs or image lists.
+Job status is available to the initiating user, or a system admin. Other users receive 404. Date/month selection is performed server-side; clients cannot supply arbitrary encounter IDs or image lists.
 
 ## Create a job
 

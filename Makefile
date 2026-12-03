@@ -46,6 +46,10 @@ start: ## Start previously stopped main application services.
 restart: ## Restart the main application services.
 	$(COMPOSE) restart $(SERVICES)
 
+.PHONY: restart-web
+restart-web: ## Restart only the web container (runs alembic upgrade head on the live DB).
+	$(COMPOSE) restart web
+
 .PHONY: restart-celery
 restart-celery: ## Restart Celery worker and beat services.
 	$(COMPOSE) restart $(CELERY_SERVICES)

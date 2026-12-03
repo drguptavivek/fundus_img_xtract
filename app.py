@@ -3,7 +3,7 @@ import os
 import logging
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from flask import Flask, abort, current_app, g, jsonify, render_template, request, redirect, url_for, session, flash
+from flask import Flask, abort, current_app, g, jsonify, make_response, render_template, request, redirect, url_for, session, flash
 from flask import send_from_directory
 from flask import message_flashed
 from flask_cors import CORS
@@ -610,7 +610,7 @@ def _register_inactivity_timeout(app: Flask) -> None:
             session.modified = True
             mark_session_ended(prior_session_id, session_user_id)
             flash(f"Session expired after {timeout_s // 60} minutes of inactivity.", "warning")
-            return redirect(url_for("auth.login"))
+            return _login_redirect(url_for("auth.login"))
         session["last_active"] = now
         session.modified = True
 
@@ -706,6 +706,16 @@ def _register_auth(app: Flask) -> None:
     app.register_blueprint(auth_bp)
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"
+
+
+def _login_redirect(url: str):
+    """Redirect to login; for HTMX requests use HX-Redirect so the login page
+    is not swapped into a fragment (e.g. polling status panels)."""
+    if request.headers.get("HX-Request") == "true":
+        resp = make_response("", 401)
+        resp.headers["HX-Redirect"] = url
+        return resp
+    return redirect(url)
 
 
 PUBLIC_SESSION_PATHS = frozenset(
@@ -869,8 +879,8 @@ def _register_login_guard(app: Flask) -> None:
                 # The grader PWA signs in with mobile tokens on its own page.
                 if path.startswith("/grader/"):
                     return redirect(url_for("grader_pwa.login", next=request.full_path.rstrip("?")))
-                return redirect(url_for("auth.login", next=request.full_path.rstrip("?")))
-            return redirect(url_for("auth.login"))
+                return _login_redirect(url_for("auth.login", next=request.full_path.rstrip("?")))
+            return _login_redirect(url_for("auth.login"))
         if getattr(current_user, "is_active", True) is False:
             cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
             prior_session_id = getattr(session, "session_id", None) or request.cookies.get(cookie_name)
@@ -883,7 +893,7 @@ def _register_login_guard(app: Flask) -> None:
             session.modified = True
             mark_session_ended(prior_session_id, session_user_id)
             flash("Your account is inactive. Please contact an administrator.", "warning")
-            return redirect(url_for("auth.login"))
+            return _login_redirect(url_for("auth.login"))
 
 
 def _register_stack_trace_handlers(app: Flask) -> None:

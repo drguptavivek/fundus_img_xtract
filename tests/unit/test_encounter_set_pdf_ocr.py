@@ -24,7 +24,10 @@ def test_process_pdf_for_ocr_promotes_unique_dr_and_glaucoma_reports(db_session,
     monkeypatch.setattr(process_pdfs, "GLAUCOMA_PDF_DIR", tmp_path / "glaucoma")
     monkeypatch.setattr(process_pdfs.fitz, "open", lambda *_args, **_kwargs: _FakePdf())
 
-    def fake_ocr(_path):
+    def fake_ocr(_path, *, demographics_out=None):
+        from report_ocr.demographics import Demographics
+        if demographics_out is not None:
+            demographics_out.append(Demographics(70,"female"))
         return (1, 2, "DR result", "DR qualitative", "GL result", "0.72", "0.61", "GL qualitative")
 
     monkeypatch.setitem(
@@ -68,6 +71,7 @@ def test_process_pdf_for_ocr_promotes_unique_dr_and_glaucoma_reports(db_session,
     assert result["glaucoma_report"]["glaucoma_results_cleaned_id"] == cleaned.id
     assert cleaned.vcdr_right_num == 0.72
     assert cleaned.vcdr_left_num == 0.61
+    assert encounter.metadata_json == {"patient_age_yrs":70,"sex":"female"}
 
     second_pdf_path = tmp_path / "report-duplicate.pdf"
     second_pdf_path.write_bytes(b"%PDF-1.4\n%source\n")
@@ -95,7 +99,7 @@ def test_process_pdf_for_ocr_promotes_dr_amd_and_glaucoma_reports(db_session, tm
     monkeypatch.setattr(process_pdfs, "GLAUCOMA_PDF_DIR", tmp_path / "glaucoma")
     monkeypatch.setattr(process_pdfs.fitz, "open", lambda *_args, **_kwargs: _FakePdf())
 
-    def fake_ocr(_path):
+    def fake_ocr(_path, *, demographics_out=None):
         return (
             1,
             1,

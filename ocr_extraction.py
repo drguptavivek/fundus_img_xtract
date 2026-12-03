@@ -7,7 +7,7 @@ import io
 import matplotlib.pyplot as plt  # Import matplotlib
 import re
 
-def find_report_pages_by_coords_with_grid(pdf_path):
+def find_report_pages_by_coords_with_grid(pdf_path, *, demographics_out=None):
     """
     Analyzes a PDF by checking specific coordinates, and saves an image
     of each page with a grid overlay.
@@ -72,6 +72,16 @@ def find_report_pages_by_coords_with_grid(pdf_path):
         print(f"Generated grid image: {grid_image_filename}")
         # --- End of new code block ---
         """
+        if demographics_out is not None and not demographics_out:
+            from report_ocr.demographics import extract_from_image
+            try:
+                demographics = extract_from_image(image)
+                if demographics.age is not None or demographics.sex is not None:
+                    demographics_out.append(demographics)
+            except Exception:
+                # Optional demographics never break the established disease OCR.
+                pass
+
         page_type = _classify_report_page(
             image,
             diabetic_report_coords=diabetic_report_coords,

@@ -126,7 +126,12 @@ def process_pdf_for_ocr(
 
     from ocr_extraction import find_report_pages_by_coords_with_grid
 
-    ocr_result = find_report_pages_by_coords_with_grid(str(pdf_path))
+    demographics = []
+    ocr_result = find_report_pages_by_coords_with_grid(str(pdf_path), demographics_out=demographics)
+    if demographics:
+        from report_ocr.demographics import fill_missing
+        fill_missing(patient_encounter, demographics[0])
+        result["patient_demographics"] = demographics[0].to_dict()
     if len(ocr_result) == 11:
         (
             pageNumberDiabeticReport,
@@ -574,6 +579,14 @@ def process_all_pdfs_for_ocr(limit_filenames: set[str] | None = None):
 
             # Check if this PDF has already been OCR processed for reports
             # We can check if any DR or Glaucoma reports already exist for this encounter
+            # Fill age/sex independently of already-created disease report rows.
+            from report_ocr.demographics import extract_pdf, fill_missing
+            try:
+                fill_missing(patient_encounter, extract_pdf(pdf_path))
+                db_session.commit()
+            except Exception:
+                db_session.rollback()
+
             existing_dr_report = db_session.query(DiabeticRetinopathyReport).filter_by(patient_encounter_id=patient_encounter.id).first()
             existing_gl_report = db_session.query(GlaucomaReport).filter_by(patient_encounter_id=patient_encounter.id).first()
 

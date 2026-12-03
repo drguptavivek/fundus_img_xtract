@@ -3,7 +3,7 @@
 {% block content %}
 <div id="legacy-wai" data-candidates-url="{{ url_for('fundus_api.legacy_zip_wai_candidates') }}" data-jobs-url="{{ url_for('fundus_api.legacy_zip_wai_create_job') }}" data-metadata-url="{{ url_for('fundus_api.legacy_zip_wai_patient_metadata', encounter_id=0) }}">
   <h1 class="h3">Legacy ZIP WAI inference</h1>
-  <p>Manually process verified ZIP encounters without a project. All fundus images are included using their assessed OD/OS labels; disc/macula focus is optional. Unclear eye labels must be corrected in encounter verification.</p>
+  <p>Manually process verified ZIP encounters without a project. Fundus images with clear OD/OS labels are included; images with unclear labels are skipped. At least one labelled image is required. Disc/macula focus is optional. Use encounter verification to correct skipped eye labels.</p>
   <div class="row g-2 align-items-end mb-3">
     <div class="col-sm-3"><label class="form-label" for="legacy-start">Capture date from</label><input class="form-control" id="legacy-start" type="date"></div>
     <div class="col-sm-3"><label class="form-label" for="legacy-end">Capture date to</label><input class="form-control" id="legacy-end" type="date"></div>

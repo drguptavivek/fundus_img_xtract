@@ -10,10 +10,12 @@ submission, or mass selection beyond the current page (maximum 25 encounters).
 
 Only encounters with a ZIP, `is_set_based=false`, `project_id=NULL` and
 `encounter_verified_status=verified` can run. ZIP verification is the authoritative
-OD/OS review. Send every `encounter_files` image; missing/known macula or disc focus
-never excludes an image. Unknown OD/OS, unsupported format or inconsistent
+OD/OS review. Send every `encounter_files` image with a clear OD/OS label;
+images with unknown OD/OS are excluded from both workflows without blocking
+the other images. At least one labelled image is required. Missing/known macula
+or disc focus never excludes an image. Unsupported format or inconsistent
 parent/image lab/hospital lineage blocks the encounter with an explicit reason.
-Missing optional image-level lab/hospital fields inherit the authorized parent encounter scope, matching grading-task lineage rules; populated conflicting fields still block submission. No image is silently skipped. JPEG and PNG are supported.
+Missing optional image-level lab/hospital fields inherit the authorized parent encounter scope, matching grading-task lineage rules; populated conflicting fields still block submission. JPEG and PNG are supported. `ambiguous_image_count` reports excluded images; they remain available in the OD/OS review queue.
 
 DR/DME additionally requires an enabled integration, valid output mappings,
 patient identifier (1–30 characters), known age (0–120), known sex
@@ -62,7 +64,8 @@ known age/sex, verification URL and per-model `eligible`, `issues`, and `status`
 DR/DME includes report ID, stored error and per-image target grades when available;
 glaucoma includes the number of graded images. A partial successful DR/DME report
 counts as complete for filtering and is reused. Glaucoma complete requires an AI
-grade for every image for the currently linked model; partial encounters remain
+grade for every image with a clear eye label for the currently linked model;
+excluded ambiguous images do not prevent completion. Partial encounters remain
 pending unless an ungraded image has a recorded failure. Invalid filters return
 400. Candidate reads never call a provider or create tasks.
 

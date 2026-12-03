@@ -177,6 +177,11 @@ def readiness(encounter, models, db):
     return images, dr, {'dr_dme': dr_issues, 'glaucoma': gl_issues}
 
 
+def _labelled_eye_clause():
+    normalized = func.lower(func.replace(func.trim(func.coalesce(EncounterFile.eye_side, '')), '_', ' '))
+    return normalized.in_(('od', 'r', 'right', 'right eye', 'os', 'l', 'left', 'left eye'))
+
+
 def status_clause(models, workflow, status):
     from sqlalchemy import true, false
     if status == 'all':
@@ -192,7 +197,7 @@ def status_clause(models, workflow, status):
             return runs.where(EncounterAIInferenceRun.status == 'failed').exists()
         return ~runs.exists()
     graded = select(Grade.id).join(GradingTask, GradingTask.id == Grade.task_id).where(GradingTask.encounter_file_id == EncounterFile.id, Grade.ai_model_id == model.ai_model_id, Grade.role_slot == 'ai').correlate(EncounterFile).exists()
-    files = select(EncounterFile.id).where(EncounterFile.patient_encounter_id == PatientEncounters.id).correlate(PatientEncounters)
+    files = select(EncounterFile.id).where(EncounterFile.patient_encounter_id == PatientEncounters.id, _labelled_eye_clause()).correlate(PatientEncounters)
     missing = files.where(~graded).exists()
     failures = select(AIInferenceRun.id).join(GradingTask, GradingTask.id == AIInferenceRun.task_id).where(GradingTask.encounter_file_id == EncounterFile.id, AIInferenceRun.ai_model_id == model.ai_model_id, AIInferenceRun.status == 'failed').correlate(EncounterFile).exists()
     failed = files.where(~graded, failures).exists()
@@ -216,10 +221,9 @@ def list_candidates(user_id, filters):
         if filters.lab_id:
             query = query.filter(PatientEncounters.lab_unit_id == filters.lab_id)
         if filters.laterality == 'ambiguous':
-            normalized_eye = func.lower(func.replace(func.trim(func.coalesce(EncounterFile.eye_side, '')), '_', ' '))
             query = query.filter(select(EncounterFile.id).where(
                 EncounterFile.patient_encounter_id == PatientEncounters.id,
-                normalized_eye.notin_(('od', 'r', 'right', 'right eye', 'os', 'l', 'left', 'left eye')),
+                ~_labelled_eye_clause(),
             ).correlate(PatientEncounters).exists())
         total = query.count()
         encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*25).limit(25).all()
@@ -237,8 +241,8 @@ def list_candidates(user_id, filters):
             images, dr, blockers = readiness(e, models, db)
             run = dr_runs.get(e.id)
             dr_status = run.status if run else 'pending'
-            complete = sum(i.id in graded for i in e.encounter_files)
-            gl_status = 'success' if e.encounter_files and complete == len(e.encounter_files) else ('partial' if complete else ('failed' if any(i.id in failed for i in e.encounter_files) else 'pending'))
+            complete = sum(i.image_id in graded for i in images)
+            gl_status = 'success' if images and complete == len(images) else ('partial' if complete else ('failed' if any(i.image_id in failed for i in images) else 'pending'))
             rows.append(Candidate(e.id, e.uuid, e.capture_date_dt.isoformat() if e.capture_date_dt else None, e.lab_unit.name, len(e.encounter_files), {eye: sum(i.eye == eye for i in images) for eye in ('right','left')}, dr.age, dr.sex, {
                 'dr_dme': {'eligible': not blockers['dr_dme'], 'issues': blockers['dr_dme'], 'status': dr_status, 'error': run.error_message if run else None, 'report_id': run.report_id if run else None, 'results': [{'image_id': image.encounter_file_id, 'eye': image.submitted_eye, 'quality': image.quality_state, 'grades': {target.output_target.target_key: target.mapped_grade for target in image.target_results}} for image in run.image_results] if run else []},
                 'glaucoma': {'eligible': not blockers['glaucoma'], 'issues': blockers['glaucoma'], 'status': gl_status, 'graded_images': complete},

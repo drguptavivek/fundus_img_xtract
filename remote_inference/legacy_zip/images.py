@@ -1,4 +1,4 @@
-"""Legacy image selection: every fundus image, with assessed eye labels."""
+"""Legacy image selection: fundus images with assessed eye labels."""
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +16,7 @@ def select_images(encounter):
     from remote_inference.dr_dme_service import normalize_eye
 
     issues = []
+    ambiguous = []
     selected = []
     if encounter.encounter_verified_status != "verified":
         issues.append("Verify the ZIP encounter and its OD/OS labels first.")
@@ -32,7 +33,7 @@ def select_images(encounter):
             issues.append(f"Image {image.uuid} has inconsistent lab/hospital lineage.")
         eye = normalize_eye(image.eye_side)
         if not eye:
-            issues.append(f"Image {image.uuid} needs an unambiguous OD/OS label.")
+            ambiguous.append(f"Image {image.uuid} needs an unambiguous OD/OS label.")
         suffix = Path(image.filename or "").suffix.lower()
         content_type = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}.get(suffix)
         if not content_type:
@@ -40,5 +41,6 @@ def select_images(encounter):
         if eye and content_type:
             selected.append(ImageRef(image.id, image.uuid, image.filename, eye, content_type))
     if not selected:
+        issues.extend(ambiguous)
         issues.append("No supported fundus images are present.")
     return tuple(selected), tuple(issues)

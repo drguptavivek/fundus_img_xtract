@@ -17,6 +17,7 @@ def select_images(encounter):
 
     issues = []
     ambiguous = []
+    supported_count = 0
     selected = []
     if encounter.encounter_verified_status != "verified":
         issues.append("Verify the ZIP encounter and its OD/OS labels first.")
@@ -38,9 +39,11 @@ def select_images(encounter):
         content_type = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}.get(suffix)
         if not content_type:
             issues.append(f"Image {image.uuid} is not a supported JPEG/PNG fundus image.")
+        else:
+            supported_count += 1
         if eye and content_type:
             selected.append(ImageRef(image.id, image.uuid, image.filename, eye, content_type))
     if not selected:
         issues.extend(ambiguous)
-        issues.append("No supported fundus images are present.")
+        issues.append("No fundus images have a clear OD/OS label." if supported_count else "No supported fundus images are present.")
     return tuple(selected), tuple(issues)

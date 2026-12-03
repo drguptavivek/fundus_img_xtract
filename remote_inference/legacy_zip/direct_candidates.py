@@ -33,7 +33,8 @@ def list_pending(user_id, filters):
             )
         # Direct uploads have no Remidio report or OD/OS fields. Do not invent
         # report presence or mark these images as having ambiguous clinical eyes.
-        if filters.report_status not in ('all', 'none') or filters.laterality == 'ambiguous':
+        if (filters.report_status not in ('all', 'none') or filters.laterality == 'ambiguous'
+                or filters.age_status == 'present' or 'present' in (filters.dr_report, filters.glaucoma_report, filters.wai_dr, filters.wai_glaucoma)):
             query = query.where(False)
         labs = tuple({'id': i, 'name': n} for i, n in db.execute(
             query.with_only_columns(LabUnit.id, LabUnit.name).join(LabUnit, LabUnit.id == DirectImageUpload.lab_unit_id).distinct().order_by(LabUnit.name)))

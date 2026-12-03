@@ -20,3 +20,12 @@ def test_nullable_legacy_image_scope_inherits_authorized_parent(image_lab,image_
 def test_explicit_scope_conflicts_or_incomplete_parent_still_fail(kwargs):
     _,issues=select_images(encounter(**kwargs))
     assert any('lineage' in issue for issue in issues)
+
+
+def test_present_images_with_missing_labels_are_not_reported_as_missing_files():
+    e = encounter()
+    e.encounter_files[0].eye_side = None
+    images, issues = select_images(e)
+    assert not images
+    assert 'No fundus images have a clear OD/OS label.' in issues
+    assert 'No supported fundus images are present.' not in issues

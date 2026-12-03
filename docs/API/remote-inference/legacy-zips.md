@@ -15,7 +15,33 @@ encounter when either model is unfinished; the existing general candidate API an
 operator CLI retain their explicit status filters. Report filters do not restrict
 which inference workflow may run.
 
+The pending-workflow picker defaults to either DR/DME or glaucoma. The Eye labels
+filter provides the missing-OD/OS view; there is no duplicate shortcut button.
+The page versions its script URL to avoid cached scripts reading an obsolete
+form layout. Loading, empty results and request errors have distinct states;
+empty/error pages disable submission, and outdated filter responses are ignored.
+Returning from another browser window does not refresh the queue; filter changes
+and the Load encounters button refresh it. Rows display MRN and compact image/eye
+counts, with a Lab-only column and four Present/Absent report/result columns.
+Status is one `Total images: N / Missing OD/OS: M` line, without per-image UUIDs
+or repeated per-workflow messages. Patient details remain read-only.
+Each ready ZIP row has a Submit button calling the existing manual job API with
+only that encounter and its selected ready unfinished workflows; completed,
+active and ineligible workflows are omitted. The existing session/CSRF and
+server-side job/eligibility checks still apply. There is no automatic submission.
+
 Candidate query additions:
+
+- `dr_report`, `glaucoma_report`, `wai_dr`, `wai_glaucoma`: each accepts
+  `all|present|absent`. Filters select whole encounters, never a subset of their
+  images. Remidio report presence is a stored report record; WAI presence means
+  a successful DR/DME report (including partial grading) or completed glaucoma
+  grades for all selected labelled images. Failed attempts are absent results.
+  Combine separate report filters for DR only, glaucoma only, both, or none.
+- `age_status=all|present|missing`: checks nonempty stored age fields (including
+  nested metadata), never the request-only120 fallback. Numeric0 and numeric or
+  string ages such as74 count as present. Direct uploads have no encounter age
+  and return no rows for present.
 
 - `report_status=all|dr|glaucoma|both|none`: DR and glaucoma mean that report only;
   both requires both Remidio report records, none requires neither.
@@ -24,7 +50,10 @@ Candidate query additions:
   (`legacy_wai_manual`, `madhunetra_dr_dme`) are excluded from this filter so new
   inference results do not become purported upload labels. Unknown stays unknown.
 - Responses include `patient_id` (MRN), `has_dr_report`, `has_glaucoma_report`,
-  `image_diseases`, `review_image_id`, `review_url`, and scoped `diseases` options.
+  `has_wai_dr_result`, `has_wai_glaucoma_result`, `image_diseases`, `review_image_id`,
+  `review_url`, and scoped `diseases` options. The combined report-status and image
+  disease API filters remain supported; these redundant controls are removed
+  from the browser page.
 - Verification links open a new tab and select the first image with missing
   OD/OS via `image_id`; selection can only reorder authorized encounter images.
 

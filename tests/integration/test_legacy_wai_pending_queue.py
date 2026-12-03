@@ -24,6 +24,10 @@ def test_report_status_filters_do_not_enforce_workflow(legacy, kind):
     for option in ('dr', 'glaucoma', 'both', 'none'):
         page = service.list_candidates(legacy.user.id, service.Filters(report_status=option, status='outstanding'))
         assert page.total == (1 if kind == option else 0)
+    page = service.list_candidates(legacy.user.id, service.Filters(status='outstanding',
+        dr_report='present' if kind in ('dr', 'both') else 'absent',
+        glaucoma_report='present' if kind in ('glaucoma', 'both') else 'absent'))
+    assert page.total == 1
 
 
 def test_outstanding_filters_both_workflows_on_server(legacy):
@@ -32,6 +36,25 @@ def test_outstanding_filters_both_workflows_on_server(legacy):
     legacy.db.flush()
     assert service.list_candidates(legacy.user.id, service.Filters(status='outstanding')).total == 0
     assert service.list_candidates(legacy.user.id, service.Filters(workflow='both', status='outstanding')).total == 1
+    page = service.list_candidates(legacy.user.id, service.Filters(workflow='both', status='outstanding', wai_dr='present', wai_glaucoma='absent'))
+    assert page.total == 1 and page.rows[0].has_wai_dr_result and not page.rows[0].has_wai_glaucoma_result
+    assert service.list_candidates(legacy.user.id, service.Filters(workflow='both', status='outstanding', wai_dr='absent')).total == 0
+
+
+@pytest.mark.parametrize('metadata,present', [(None, False), ({}, False), ({'patient_age_yrs': None}, False),
+    ({'patient_age_yrs': ''}, False), ({'patient_age_yrs': 0}, True), ({'patient_age_yrs': 74}, True),
+    ({'patient_age_yrs': '74'}, True), ({'patient': {'age': 65}}, True)])
+def test_stored_age_filter_does_not_count_request_fallback(legacy, metadata, present):
+    legacy.encounter.metadata_json = metadata; legacy.db.flush()
+    for value in ('present', 'missing'):
+        page = service.list_candidates(legacy.user.id, service.Filters(status='outstanding', age_status=value))
+        assert page.total == int((value == 'present') == present)
+
+
+@pytest.mark.parametrize('args', [{'age_status': 'invalid'}, {'dr_report': 'invalid'}, {'wai_glaucoma': 'invalid'}])
+def test_presence_filters_reject_invalid_values(args):
+    with pytest.raises(service.LegacyError):
+        service.Filters.parse(args)
 
 
 def test_queue_includes_unverified_and_deep_links_first_missing_eye(legacy, auth_client_factory):
@@ -46,7 +69,11 @@ def test_queue_includes_unverified_and_deep_links_first_missing_eye(legacy, auth
     assert client.get(row['review_url']).status_code == 200
     page = client.get('/uploads/legacy-zips/wadhwani_inference')
     assert page.status_code == 200 and b'data-metadata-url' not in page.data
-    assert b'Remidio report status' in page.data
+    assert b'Remidio DR report' in page.data
+    assert b'id="legacy-reports"' not in page.data and b'id="legacy-disease"' not in page.data
+    assert b'-pending-v3' in page.data
+    assert b'id="legacy-missing-eyes"' not in page.data
+    assert b'<option value="both">Either DR/DME or glaucoma</option>' in page.data
 
 
 def test_disease_filter_uses_existing_image_assignment_not_wai_created_tasks(legacy, core_test_data):

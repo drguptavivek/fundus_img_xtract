@@ -229,7 +229,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Remidio Error Log API](docs/API/remidio-errors/README.md) - Data Manager-scoped sanitized route and download failures from project sync jobs
 - [Remidio Setup and Sync Recovery](docs/16-NewFeature/Remedio_dashboard_integration/remidio-setup-workflow.md) - Connection setup, token retry interpretation, and concurrent exam persistence
 - [Legacy ZIP Age/Sex Backfill](docs/10-DEVELOP/legacy-zip-demographics.md) - Shared report OCR demographics, next-page recovery and manual backfill with per-PDF counters
-- [Legacy ZIP WAI Inference](docs/API/remote-inference/legacy-zips.md) - Pending ZIP/direct upload queue, Remidio report and image disease filters, OD/OS verification links, request-only demographic defaults, manual inference and operator CLI
+- [Legacy ZIP WAI Inference](docs/API/remote-inference/legacy-zips.md) - Pending ZIP/direct upload queue, encounter report/result presence and stored-age filters, OD/OS verification links, request-only demographic defaults, manual inference and operator CLI
 - [Project Remote Inference API](docs/API/remote-inference/README.md) - Project-owned automated and manual Wadhwani workflow controls, including the [Data Manager project-wide WAI backfill](docs/API/remote-inference/project-wai-backfill.md)
 - [EncounterSetTypes API](docs/API/encounter-set-types/README.md) - Reusable encounter-set type CRUD and metadata-schema contract
 - [EncounterSet EMR Export API](docs/API/uploads/encounter-set-emr-export.md) - Masked and PII monthly or all-months EncounterSet XLSX export with OCR and patient/encounter metadata columns

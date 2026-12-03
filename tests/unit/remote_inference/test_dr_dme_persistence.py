@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from models import AIModelIntegration, EncounterSetImage, Grade, GradingTask, PatientEncounters, Project
 from remote_inference import dr_dme_service
@@ -245,6 +245,8 @@ def test_encounter_response_persists_two_target_grades_and_reuses_report(
     assert all(grade.ai_model_id == integration.ai_model_id for grade in grades)
 
     filters = build_filters(project_ids=[project.id], ai_model_ids=[integration.ai_model_id])
+    # Encounter DR/DME rows are served from a materialized view.
+    db_session.execute(text("REFRESH MATERIALIZED VIEW encounter_ai_inference_runs_mv"))
     image_payload = get_image_results(db_session, AdminUser(), filters, page=1, page_size=25)
     assert {row["disease_name"] for row in image_payload["rows"]} == {"DR", "DME"}
     assert {row["inference_kind"] for row in image_payload["rows"]} == {"encounter_dr_dme"}

@@ -13,6 +13,10 @@ validation, consensus, and audit behavior.
 - Mobile clients use a current access token as `Authorization: Bearer <token>`.
 - Browser requests are never exempted from CSRF merely because the endpoint also
   accepts bearer authentication.
+- A user resolved through bearer authentication without a browser login cookie
+  remains a bearer-only request; Flask-Login recognition does not require a
+  browser CSRF token. A browser login cookie continues to require CSRF even if
+  an Authorization header is also supplied.
 
 ## Create a regrade queue
 
@@ -27,6 +31,11 @@ Required JSON fields:
 Optional scoping fields are `project_id`, `lab_unit_id`, and a `filters` object
 using the discrepancy-review filter names. Repeated filters such as
 `resident_grade`, `final_grade`, and `ai_model_id` are JSON arrays.
+`project_id` also accepts `direct_image` or `legacy_zip` to select only
+project-less tasks of that source. These values do not grant project access;
+the existing task authorization and Lab Unit scope still apply. For example,
+`{"disease_id":2,"assigned_to_user_id":7,"notes":"Review legacy ZIP cases","project_id":"legacy_zip"}`
+creates a queue only from authorized legacy image tasks.
 
 The caller must be Admin break-glass or hold `data_manager` for every matched
 task. Project records require an active project grant; ORM resolves authorized

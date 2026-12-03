@@ -268,7 +268,7 @@ def _register_csrf_protection(app: Flask) -> None:
                 or getattr(view_func, '_credential_auth_applied', False)
                 or (
                     getattr(view_func, '_session_or_token_auth_applied', False)
-                    and not current_user.is_authenticated
+                    and not session.get("_user_id")
                     and request.headers.get("Authorization", "").startswith("Bearer ")
                 )
             ):

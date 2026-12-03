@@ -263,6 +263,8 @@ def run_madhunetra_dr_dme_batch_task(
         db_set_job_status(job_token, "partial")
     else:
         db_set_job_status(job_token, "done")
+    if not refresh_ai_inference_runs_materialized_view():
+        logger.warning("MadhuNetrAI batch %s completed, but AI inference view refresh failed", sanitize_log_value(job_token))
 
 
 @celery_app.task(name="celery_tasks.tasks.wadhwani_tasks.run_legacy_zip_wai_task", acks_late=True)

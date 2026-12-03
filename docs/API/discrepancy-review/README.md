@@ -1,5 +1,13 @@
 # Discrepancy Review API
 
+The discrepancy page's Project picker also offers **Direct Image** and
+**Legacy ZIP**, submitted as `project_id=direct_image` or `project_id=legacy_zip`.
+These select whole project-less task cohorts by source, retaining the caller's
+existing clinical scope. Pagination, export, review navigation and regrade queue
+creation preserve the selection; they do not combine these cohorts with project
+tasks. Invalid page picker values fall back to the unfiltered project selection;
+export retains validation of numeric project values.
+
 The authorized task detail page displays a read-only Saved Reviews section with
 all current human review grades, reviewer names, comments, and user-local save
 times for that task. This evidence is visible independently of the current user's

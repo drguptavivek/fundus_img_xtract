@@ -83,7 +83,7 @@
         {% if filters.review_queue %}
         <span class="badge text-bg-primary">Custom queue: {{ filters.task_ids|length }} tasks</span>
         <a class="btn btn-sm btn-outline-secondary"
-          href="{{ url_for('review.discrepancy_review', project_id=filters.project_id, disease_id=filters.disease_id) }}">Clear queue</a>
+          href="{{ url_for('review.discrepancy_review', project_id=filters.project_id or filters.unassigned_source, disease_id=filters.disease_id) }}">Clear queue</a>
         {% endif %}
         {% if not regrade_creator_mode %}
         <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal"
@@ -101,6 +101,8 @@
             <label for="projectSelect" class="form-label">Project</label>
             <select class="form-select" id="projectSelect" name="project_id">
               <option value="">All Projects</option>
+              <option value="direct_image" {% if filters.unassigned_source=='direct_image' %}selected{% endif %}>Direct Image</option>
+              <option value="legacy_zip" {% if filters.unassigned_source=='legacy_zip' %}selected{% endif %}>Legacy ZIP</option>
               {% for project in projects %}
               <option value="{{ project.id }}" {% if filters.project_id==project.id %}selected{% endif %}>
                 {{ project.title }}{% if not project.active %} (inactive){% endif %}
@@ -680,7 +682,7 @@ function clearFilters() {
     labUnitSelect.disabled = true;
     try {
       const url = new URL('{{ url_for("fundus_api.discrepancy_review_filter_options") }}', window.location.origin);
-      if (projectId) url.searchParams.set('project_id', projectId);
+      if (projectId && /^\d+$/.test(projectId)) url.searchParams.set('project_id', projectId);
       const response = await fetch(url, {credentials: 'same-origin'});
       const payload = await response.json();
       if (!response.ok || !payload.success) {

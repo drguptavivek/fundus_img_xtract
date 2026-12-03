@@ -1,5 +1,13 @@
 # WAI API Statistics API
 
+Statistics use two materialized branches: `ai_inference_runs_mv` for image task
+inference and `encounter_ai_inference_runs_mv` for encounter DR/DME, including
+legacy ZIPs. The scheduler and inference batch completion refresh both branches;
+writes made outside those paths appear after the next refresh. Options and
+summary responses are cached for 60 seconds per user and query string, with a
+shared cache version invalidated after refresh. Migration `b7e8f9a01234` creates
+the encounter materialization and indexes; downgrade restores the live-join view.
+
 JSON endpoints for the `/analytics/wai-api-statistics` page. All endpoints require one of:
 
 - `admin`
@@ -16,7 +24,7 @@ All endpoints are `GET` and do not require a CSRF token.
 Supported query parameters:
 
 - `disease_id`: repeatable integer
-- `project_id`: repeatable integer
+- `project_id`: repeatable integer; the sentinels `direct_image` ("Direct Image") and `legacy_zip` ("Legacy ZIP") select project-less rows of that kind and can be mixed with project ids; `none` selects any project-less row. `filter-options` lists Direct Image and Legacy ZIP first, when such rows are in scope.
 - `ai_model_id`: repeatable integer
 - `result_type`: repeatable, one of `positive`, `negative`, `inconclusive`
 - `inference_status`: repeatable, one of `success`, `partial`, `failed`, `running`, `queued`

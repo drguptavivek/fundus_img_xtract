@@ -51,7 +51,7 @@ def test_row_endpoints_execute_for_a_scoped_user(db_session, core_test_data):
 def test_admin_is_unrestricted(db_session):
     admin = UserFactory.create_admin(db_session, username=f"wai_admin_{uuid4().hex[:6]}")
     joined = " ".join(_scope_clause(db_session, admin))
-    assert "WHERE true" in joined
+    assert joined.strip() == "(true)"
 
 
 def test_a_user_with_no_lab_units_gets_a_restricting_clause(db_session, core_test_data):
@@ -60,6 +60,6 @@ def test_a_user_with_no_lab_units_gets_a_restricting_clause(db_session, core_tes
     clauses = _scope_clause(db_session, user)
     assert clauses, "a non-admin must always be restricted"
     joined = " ".join(clauses)
-    assert "inference_row_key IN" in joined
+    assert "inference_row_key IN" not in joined, "scope must not re-scan the view"
     assert "WHERE true" not in joined
     assert "project_role_grants.user_id" in joined

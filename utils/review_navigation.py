@@ -17,6 +17,7 @@ def get_next_review_tasks(
     disease_id: int,
     lab_unit_ids: List[int],
     project_id: Optional[int] = None,
+    unassigned_source: Optional[str] = None,
     lab_unit_id: Optional[int] = None,
     has_consensus: Optional[str] = None,
     consensus_method: Optional[str] = None,
@@ -57,6 +58,7 @@ def get_next_review_tasks(
     filters: Dict[str, Any] = {
         "disease_id": disease_id,
         "project_id": project_id,
+        "unassigned_source": unassigned_source,
         "lab_unit_id": lab_unit_id,
         "allowed_lab_units": lab_unit_ids,
         "has_consensus": has_consensus,

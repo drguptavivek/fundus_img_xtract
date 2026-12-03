@@ -18,6 +18,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 import pytz
 from sqlalchemy import text
@@ -95,14 +96,31 @@ def _refresh_single_view(app, view_name):
             db.execute(text(f"REFRESH MATERIALIZED VIEW{concurrent} {view_name}"))
 
 
+# Both feed wai_api_statistics_rows_v (glaucoma task runs + encounter DR/DME/legacy ZIP runs).
+WAI_STATS_CACHE_VERSION_KEY = "wai_stats:version"
+AI_INFERENCE_MATERIALIZED_VIEWS = ("ai_inference_runs_mv", "encounter_ai_inference_runs_mv")
+
+
+def invalidate_wai_statistics_cache() -> None:
+    """Bump the version baked into WAI statistics cache keys (all users at once)."""
+    from app_cache import cache
+
+    try:
+        cache.set(WAI_STATS_CACHE_VERSION_KEY, uuid4().hex, timeout=None)
+    except Exception:
+        logger.warning("Could not invalidate WAI statistics cache", exc_info=True)
+
+
 def refresh_ai_inference_runs_materialized_view() -> bool:
     """Refresh the WAI/API inference runs view after async inference writes."""
     try:
         with transaction_scope() as db:
-            db.execute(text("REFRESH MATERIALIZED VIEW ai_inference_runs_mv"))
+            for view_name in AI_INFERENCE_MATERIALIZED_VIEWS:
+                db.execute(text(f"REFRESH MATERIALIZED VIEW {view_name}"))
+        invalidate_wai_statistics_cache()
         return True
     except Exception:
-        logger.exception("Failed to refresh ai_inference_runs_mv")
+        logger.exception("Failed to refresh AI inference materialized views")
         return False
 
 
@@ -117,6 +135,7 @@ def refresh_materialized_view(app, schedule_time="manual"):
     5. mvw_encounter_pivot (comprehensive encounter-centric analytics with individual image grade pivots)
     6. mvw_image_listing_all (comprehensive image catalog with upload types and verification status)
     7. ai_inference_runs_mv (normalized AI inference run analytics)
+    8. encounter_ai_inference_runs_mv (encounter DR/DME and legacy ZIP inference analytics)
 
     Args:
         app: Flask application instance
@@ -155,6 +174,7 @@ def refresh_materialized_view(app, schedule_time="manual"):
             ("mvw_encounter_pivot", "Encounter Pivot"),
             ("mvw_image_listing_all", "Image Listing All"),
             ("ai_inference_runs_mv", "AI Inference Runs"),
+            ("encounter_ai_inference_runs_mv", "Encounter AI Inference Runs"),
         ]
         per_disease_views = _load_per_disease_views(app)
 
@@ -223,6 +243,7 @@ def refresh_materialized_view(app, schedule_time="manual"):
             sanitize_log_value(f"{overall_duration:.2f}"),
             sanitize_log_value(schedule_time),
         )
+        invalidate_wai_statistics_cache()
         return success
 
     except Exception as e:

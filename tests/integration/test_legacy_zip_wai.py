@@ -155,6 +155,8 @@ def test_dr_submission_persists_original_file_targets_and_reuses_success(legacy,
     assert legacy.encounter.project_id is None
     from services.wai_api_statistics import build_filters, get_image_results
     filters=build_filters(ai_model_ids=[legacy.dr.ai_model_id])
+    from sqlalchemy import text as _text
+    legacy.db.execute(_text('REFRESH MATERIALIZED VIEW encounter_ai_inference_runs_mv'))
     statistics=get_image_results(legacy.db,legacy.user,filters,page=1,page_size=25)
     records=[row for row in statistics['rows'] if row['normalized_patient_encounter_id']==legacy.encounter.id]
     assert len(records)==2 and {r['image_source'] for r in records}=={'encounter_file'}
@@ -216,12 +218,18 @@ def test_migration_is_reversible_idempotent_and_preserves_results(legacy):
     migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
     connection=legacy.db.connection()
     migration.op=Operations(MigrationContext.configure(connection))
+    # The later materialization revision depends on encounter_file_id; revert it first, as alembic would.
+    mv_spec=importlib.util.spec_from_file_location('encounter_mv_migration',Path('migrations/versions/b7e8f9a01234_materialize_encounter_wai_branch.py'))
+    mv_migration=importlib.util.module_from_spec(mv_spec);mv_spec.loader.exec_module(mv_migration)
+    mv_migration.op=migration.op
+    mv_migration.downgrade()
     migration.downgrade()
     assert 'encounter_file_id' not in {c['name'] for c in inspect(connection).get_columns(migration.TABLE)}
     migration.downgrade()
     migration.upgrade(); migration.upgrade()
+    mv_migration.upgrade(); mv_migration.upgrade()
     assert 'ck_encounter_ai_image_one_source' in {c['name'] for c in inspect(connection).get_check_constraints(migration.TABLE)}
-    assert 'legacy_image' in connection.execute(text("SELECT pg_get_viewdef('wai_api_statistics_rows_v'::regclass)")).scalar()
+    assert 'legacy_image' in connection.execute(text("SELECT pg_get_viewdef('encounter_ai_inference_runs_mv'::regclass)")).scalar()
     run=EncounterAIInferenceRun(patient_encounter_id=legacy.encounter.id,ai_model_id=legacy.dr.ai_model_id,request_id=legacy.encounter.uuid,status='failed',source='manual')
     legacy.db.add(run);legacy.db.flush()
     legacy.db.add(EncounterAIImageResult(run_id=run.id,encounter_file_id=legacy.image.id,submitted_eye='right'))

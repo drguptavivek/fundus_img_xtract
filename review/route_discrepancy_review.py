@@ -26,7 +26,9 @@ from sqlalchemy import select
 
 from utils.discrepancy_filters import (
     AI_REVIEW_STATUS_MISSING,
+    UNASSIGNED_TASK_SOURCES,
     build_discrepancy_filter_query,
+    parse_project_filter,
 )
 from utils.final_grade_basis import (
     derive_final_grade_source,
@@ -72,7 +74,7 @@ def render_discrepancy_review(
     """
     with get_db_session() as db:
         review_lab_unit_ids = _review_lab_unit_ids(db)
-        project_id = request.args.get("project_id", type=int)
+        project_id, unassigned_source = parse_project_filter(request.args.get("project_id"))
         try:
             filter_options = list_discrepancy_filter_options(
                 db,
@@ -183,7 +185,7 @@ def render_discrepancy_review(
                 has_prev=False,
                 has_next=False,
                 ai_review_status_labels=AI_REVIEW_STATUS_FILTER_LABELS,
-                filters={"project_id": project_id},
+                filters={"project_id": project_id, "unassigned_source": unassigned_source},
                 page_title=page_title,
                 regrade_creator_mode=regrade_creator_mode,
                 review_route=review_route,
@@ -272,7 +274,7 @@ def render_discrepancy_review(
                 has_prev=False,
                 has_next=False,
                 ai_review_status_labels=AI_REVIEW_STATUS_FILTER_LABELS,
-                filters={"project_id": project_id},
+                filters={"project_id": project_id, "unassigned_source": unassigned_source},
                 page_title=page_title,
                 regrade_creator_mode=regrade_creator_mode,
                 review_route=review_route,
@@ -292,6 +294,7 @@ def render_discrepancy_review(
 
         filters = {
             "project_id": project_id,
+            "unassigned_source": unassigned_source,
             "disease_id": disease_id,
             "lab_unit_id": lab_unit_id,
             "resident_grade": resident_grades,
@@ -465,6 +468,7 @@ def render_discrepancy_review(
             ai_review_status_labels=AI_REVIEW_STATUS_FILTER_LABELS,
             filters={
                 "project_id": project_id,
+                "unassigned_source": unassigned_source,
                 "disease_id": disease_id,
                 "lab_unit_id": lab_unit_id,
                 "resident_grade": resident_grades,
@@ -547,12 +551,16 @@ def discrepancy_export():
             }
 
         raw_project_id = request.form.get("project_id")
-        try:
-            project_id = int(raw_project_id) if raw_project_id not in (None, "") else None
-        except (TypeError, ValueError):
-            abort(400, description="Invalid project_id")
-        if project_id is not None and project_id <= 0:
-            abort(400, description="Invalid project_id")
+        if raw_project_id in UNASSIGNED_TASK_SOURCES:
+            project_id, unassigned_source = None, raw_project_id
+        else:
+            unassigned_source = None
+            try:
+                project_id = int(raw_project_id) if raw_project_id not in (None, "") else None
+            except (TypeError, ValueError):
+                abort(400, description="Invalid project_id")
+            if project_id is not None and project_id <= 0:
+                abort(400, description="Invalid project_id")
         if project_id is not None:
             allowed_lab_unit_ids = set(allowed_lab_unit_ids).intersection(
                 authorized_export_project_lab_unit_ids(
@@ -604,6 +612,7 @@ def discrepancy_export():
 
         filters = {
             "project_id": project_id,
+            "unassigned_source": unassigned_source,
             "disease_id": disease_id,
             "lab_unit_id": lab_unit_id,
             "resident_grade": request.form.getlist("resident_grade"),

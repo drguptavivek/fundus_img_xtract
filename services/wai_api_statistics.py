@@ -38,10 +38,23 @@ WaiStatisticsRow = Table(
     Column("hospital_id", Integer),
 )
 
+# Rows with no project are not one group: they are direct images or legacy ZIP
+# images. ``project_id`` accepts these sentinels next to real project ids; the
+# values map to the ``image_source`` of the project-less rows. ``none`` is the
+# older catch-all for any project-less row (accepted, no longer listed).
+NO_PROJECT_VALUE = "none"
+UNASSIGNED_GROUPS = {
+    "direct_image": ("Direct Image", ("direct_image",)),
+    "legacy_zip": ("Legacy ZIP", ("encounter_file",)),
+}
+
+
 @dataclass(frozen=True)
 class WaiStatsFilters:
     disease_ids: tuple[int, ...] = ()
     project_ids: tuple[int, ...] = ()
+    no_project: bool = False  # any project-less row
+    unassigned_sources: tuple[str, ...] = ()  # image_source of selected project-less groups
     ai_model_ids: tuple[int, ...] = ()
     result_types: tuple[str, ...] = ()
     inference_statuses: tuple[str, ...] = ()
@@ -85,9 +98,20 @@ def build_filters(
     inference_start: date | None = None,
     inference_end: date | None = None,
 ) -> WaiStatsFilters:
+    project_values = list(project_ids)
+    tokens = {str(v).strip().lower() for v in project_values if v is not None}
+    no_project = NO_PROJECT_VALUE in tokens
+    unassigned_sources = tuple(
+        source
+        for key, (_label, sources) in UNASSIGNED_GROUPS.items()
+        if key in tokens
+        for source in sources
+    )
     return WaiStatsFilters(
         disease_ids=_clean_ints(disease_ids),
-        project_ids=_clean_ints(project_ids),
+        project_ids=_clean_ints(project_values),
+        no_project=no_project,
+        unassigned_sources=unassigned_sources,
         ai_model_ids=_clean_ints(ai_model_ids),
         result_types=_clean_choices(result_types, RESULT_TYPES),
         inference_statuses=_clean_choices(inference_statuses, INFERENCE_STATUSES),
@@ -127,10 +151,20 @@ def _scope_clause(db: Session, user: Any, *, retry: bool = False) -> list[str]:
     # parameters. Every value the compiler emits here is an integer id taken
     # from resolved grants -- lab units, hospitals, projects, the actor's own
     # id -- so nothing user-supplied reaches the string.
-    subquery = scoped.compile(
+    #
+    # Only the WHERE predicate is spliced in, applied to the view's own
+    # columns. Wrapping it in ``inference_row_key IN (SELECT ... FROM view)``
+    # forced a second full evaluation of the view on every query. The
+    # predicate's correlated EXISTS clauses reference the view by name, so
+    # they stay correlated to the outer FROM in the raw SQL.
+    compiled = scoped.compile(
         db.get_bind(), compile_kwargs={"literal_binds": True}
     ).string
-    return [f"inference_row_key IN ({subquery})"]
+    marker = f"\nFROM {STATS_SOURCE} \nWHERE "
+    head, sep, predicate = compiled.partition(marker)
+    if not sep:
+        raise RuntimeError("Unexpected scoped statistics query shape")
+    return [f"({predicate})"]
 
 
 def _filter_clauses(db: Session, filters: WaiStatsFilters, user: Any, params: dict[str, Any]) -> list[str]:
@@ -140,9 +174,17 @@ def _filter_clauses(db: Session, filters: WaiStatsFilters, user: Any, params: di
     if filters.disease_ids:
         clauses.append("disease_id IN :disease_ids")
         params["disease_ids"] = filters.disease_ids
+    project_parts: list[str] = []
     if filters.project_ids:
-        clauses.append("project_id IN :project_ids")
+        project_parts.append("project_id IN :project_ids")
         params["project_ids"] = filters.project_ids
+    if filters.no_project:
+        project_parts.append("project_id IS NULL")
+    elif filters.unassigned_sources:
+        project_parts.append("(project_id IS NULL AND image_source IN :unassigned_sources)")
+        params["unassigned_sources"] = filters.unassigned_sources
+    if project_parts:
+        clauses.append(f"({' OR '.join(project_parts)})")
     if filters.ai_model_ids:
         clauses.append("ai_model_id IN :ai_model_ids")
         params["ai_model_ids"] = filters.ai_model_ids
@@ -169,7 +211,7 @@ def _filter_clauses(db: Session, filters: WaiStatsFilters, user: Any, params: di
 
 def _statement(sql: str, params: dict[str, Any]):
     stmt = text(sql)
-    for key in ("disease_ids", "project_ids", "ai_model_ids", "result_types", "inference_statuses"):
+    for key in ("disease_ids", "project_ids", "unassigned_sources", "ai_model_ids", "result_types", "inference_statuses"):
         if key in params:
             stmt = stmt.bindparams(bindparam(key, expanding=True))
     return stmt
@@ -194,6 +236,8 @@ def get_filter_options(db: Session, user: Any) -> dict[str, Any]:
                 FILTER (WHERE project_id IS NOT NULL),
                 '[]'::jsonb
             ) AS projects,
+            COALESCE(BOOL_OR(project_id IS NULL AND image_source = 'direct_image'), FALSE) AS has_direct_image,
+            COALESCE(BOOL_OR(project_id IS NULL AND image_source = 'encounter_file'), FALSE) AS has_legacy_zip,
             COALESCE(
                 JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT('id', ai_model_id, 'label', ai_model_name || ' ' || ai_model_version))
                 FILTER (WHERE ai_model_id IS NOT NULL),
@@ -205,7 +249,12 @@ def get_filter_options(db: Session, user: Any) -> dict[str, Any]:
     row = db.execute(_statement(sql, params), params).mappings().one()
     return {
         "diseases": sorted(row["diseases"] or [], key=lambda item: item["label"] or ""),
-        "projects": sorted(row["projects"] or [], key=lambda item: item["label"] or ""),
+        "projects": [
+            {"id": key, "label": label}
+            for key, (label, _sources) in UNASSIGNED_GROUPS.items()
+            if row[f"has_{key}"]
+        ]
+        + sorted(row["projects"] or [], key=lambda item: item["label"] or ""),
         "models": sorted(row["models"] or [], key=lambda item: item["label"] or ""),
         "result_types": list(RESULT_TYPES),
         "inference_statuses": list(INFERENCE_STATUSES),

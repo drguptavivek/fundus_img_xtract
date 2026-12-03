@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 import jwt
 
 from models import User
+from auth.utils import utcnow
 from regrade.errors import denied
 
 
@@ -84,8 +86,14 @@ def test_create_regrade_tasks_mobile_bearer_bypasses_browser_csrf(
     monkeypatch.setattr(
         "auth.decorators.validate_access_session",
         lambda db, claims: SimpleNamespace(
-            session=SimpleNamespace(id=71, device_id="test-device"),
+            session=SimpleNamespace(id="test-session", device_id="test-device"),
             user=actor,
+        ),
+    )
+    monkeypatch.setattr(
+        "services.mobile.auth_sessions.validate_access_session",
+        lambda db, claims: SimpleNamespace(
+            session=SimpleNamespace(id="test-session", device_id="test-device"), user=actor,
         ),
     )
     monkeypatch.setattr(
@@ -96,8 +104,10 @@ def test_create_regrade_tasks_mobile_bearer_bypasses_browser_csrf(
             "regrade_task_ids": [91],
         },
     )
+    now = int(utcnow().timestamp())
     token = jwt.encode(
-        {"sub": str(actor.id), "typ": "access"},
+        {"sub": str(actor.id), "typ": "access", "iat": now, "exp": now + 300,
+         "jti": uuid4().hex, "mobile_session_id": "test-session"},
         "regrade-mobile-test-secret",
         algorithm="HS256",
     )

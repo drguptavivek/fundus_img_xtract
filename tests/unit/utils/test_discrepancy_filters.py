@@ -325,3 +325,34 @@ def test_other_surfaces_keep_accepting_narrower_grants(monkeypatch):
     )
     assert "prg.scope_type = 'lab_unit'" in where_sql
     assert "prg.scope_type = 'hospital'" not in where_sql
+
+
+def test_parse_project_filter_splits_project_and_unassigned_groups():
+    parse = discrepancy_filters.parse_project_filter
+    assert parse("8") == (8, None)
+    assert parse("direct_image") == (None, "direct_image")
+    assert parse("legacy_zip") == (None, "legacy_zip")
+    assert parse("") == (None, None)
+    assert parse("0") == (None, None)
+    assert parse("nonsense") == (None, None)
+    assert parse(None) == (None, None)
+
+
+def test_unassigned_source_filters_projectless_tasks_by_source(monkeypatch):
+    monkeypatch.setattr(discrepancy_filters, "get_mv_name_for_disease", lambda db, disease_id: "mv_test")
+    for key, column in (
+        ("direct_image", "task.direct_image_upload_id IS NOT NULL"),
+        ("legacy_zip", "task.encounter_file_id IS NOT NULL"),
+    ):
+        _mv, where_sql, params, _model = discrepancy_filters.build_discrepancy_filter_query(
+            _FakeDB(),
+            {
+                "disease_id": 1,
+                "unassigned_source": key,
+                "allowed_lab_units": [1],
+                "project_capability_user_id": 1,
+            },
+        )
+        assert "task.project_id IS NULL" in where_sql
+        assert column in where_sql
+        assert "project_id" not in params

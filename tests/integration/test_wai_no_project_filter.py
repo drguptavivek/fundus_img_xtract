@@ -30,17 +30,17 @@ def test_no_project_and_mixed_filters_reach_results_api_without_scope_leak(legac
     # Statistics read the materialized encounter branch, not uncommitted ORM rows.
     # Refresh on this connection so the snapshot includes this test's seeded data.
     db.execute(text("REFRESH MATERIALIZED VIEW encounter_ai_inference_runs_mv"))
-    assert {'id':'none','label':'No project'} in get_filter_options(db,legacy.user)['projects']
-    only=get_image_results(db,legacy.user,build_filters(project_ids=['none']),page=1,page_size=25)
+    assert {'id':'legacy_zip','label':'Legacy ZIP'} in get_filter_options(db,legacy.user)['projects']
+    only=get_image_results(db,legacy.user,build_filters(project_ids=['legacy_zip']),page=1,page_size=25)
     assert only['rows'] and {r['normalized_patient_encounter_id'] for r in only['rows']}=={legacy.encounter.id}
-    mixed=get_image_results(db,legacy.user,build_filters(project_ids=['none',str(project.id)]),page=1,page_size=25)
+    mixed=get_image_results(db,legacy.user,build_filters(project_ids=['legacy_zip',str(project.id)]),page=1,page_size=25)
     assert {r['normalized_patient_encounter_id'] for r in mixed['rows']}=={legacy.encounter.id,encounter.id}
     pi=UserFactory.create_ophthalmologist(db,username='pi_results_'+uuid4().hex[:8])
     role=db.scalar(select(Role).where(Role.name=='project_pi'))
     db.add(ProjectRoleGrant(user_id=pi.id,project_id=project.id,role_id=role.id,scope_type='project',active=True));db.flush()
-    assert not any(r['id']=='none' for r in get_filter_options(db,pi)['projects'])
-    assert not get_image_results(db,pi,build_filters(project_ids=['none']),page=1,page_size=25)['rows']
+    assert not any(r['id'] in ('legacy_zip','direct_image') for r in get_filter_options(db,pi)['projects'])
+    assert not get_image_results(db,pi,build_filters(project_ids=['legacy_zip']),page=1,page_size=25)['rows']
     client=auth_client_factory(legacy.user)
-    response=client.get('/api/analytics/wai-api-statistics/images?project_id=none')
+    response=client.get('/api/analytics/wai-api-statistics/images?project_id=legacy_zip')
     assert response.status_code==200
     assert {r['normalized_patient_encounter_id'] for r in response.json['rows']}=={legacy.encounter.id}

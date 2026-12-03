@@ -15,6 +15,25 @@ from utils.final_grade_basis import (
 from utils.mvw_image_listing_v2 import get_mv_name_for_disease
 
 AI_REVIEW_STATUS_MISSING = "missing"
+
+# Project-less tasks are not one group. The Project filter offers them as
+# "Direct Image" and "Legacy ZIP", keyed by the task source column.
+UNASSIGNED_TASK_SOURCES = {
+    "direct_image": "task.direct_image_upload_id IS NOT NULL",
+    "legacy_zip": "task.encounter_file_id IS NOT NULL",
+}
+
+
+def parse_project_filter(raw) -> tuple[Optional[int], Optional[str]]:
+    """Split a Project filter value into (project_id, unassigned_source)."""
+    value = (str(raw).strip() if raw is not None else "")
+    if value in UNASSIGNED_TASK_SOURCES:
+        return None, value
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None, None
+    return (parsed if parsed > 0 else None), None
 PROJECT_CAPABILITY_ROLE_NAMES = set(PROJECT_ASSIGNABLE_ROLES)
 
 
@@ -110,6 +129,18 @@ def build_discrepancy_filter_query(
         params["authorized_task_ids"] = [
             int(task_id) for task_id in authorized_task_ids if task_id
         ]
+
+    unassigned_source = filters.get("unassigned_source")
+    if project_id is None and unassigned_source in UNASSIGNED_TASK_SOURCES:
+        # The SQL text comes from the fixed mapping above, never from input.
+        where_clauses.append(
+            f"""EXISTS (
+                SELECT 1 FROM grading_tasks task
+                WHERE task.id = v.task_id
+                  AND task.project_id IS NULL
+                  AND {UNASSIGNED_TASK_SOURCES[unassigned_source]}
+            )"""
+        )
 
     if project_id is not None:
         where_clauses.append(

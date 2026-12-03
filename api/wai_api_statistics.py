@@ -8,6 +8,7 @@ from typing import Any
 from flask import jsonify, request, url_for
 from flask_login import current_user
 
+from app_cache import cache
 from auth.roles import roles_required
 from db_transaction_manager import get_db_session
 from services.wai_api_statistics import (
@@ -20,6 +21,7 @@ from services.wai_api_statistics import (
     retry_failed_inference_run,
 )
 from utils.date_utils import parse_date_yyyy_mm_dd
+from utils.materialized_view_scheduler import WAI_STATS_CACHE_VERSION_KEY
 
 from . import api_bp
 
@@ -95,20 +97,38 @@ def _encounter_urls(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+_STATS_CACHE_SECONDS = 60
+
+
+def _cached_payload(name: str, build):
+    """Cache a per-user JSON payload briefly; the data refreshes on job completion."""
+    version = cache.get(WAI_STATS_CACHE_VERSION_KEY) or "0"
+    key = f"wai_stats:{version}:{name}:{current_user.id}:{request.query_string.decode('utf-8', 'replace')}"
+    payload = cache.get(key)
+    if payload is None:
+        payload = _serialize(build())
+        cache.set(key, payload, timeout=_STATS_CACHE_SECONDS)
+    return payload
+
+
 @api_bp.route("/analytics/wai-api-statistics/options", methods=["GET"])
 @roles_required("admin", "local_admin", "verifier", "data_manager", "analytics_viewer", "optometrist", "ophthalmologist", "field_optometrist", "field_ophthalmologist")
 def wai_api_statistics_options():
-    with get_db_session() as db:
-        payload = get_filter_options(db, current_user)
-    return jsonify(_serialize(payload))
+    def build():
+        with get_db_session() as db:
+            return get_filter_options(db, current_user)
+
+    return jsonify(_cached_payload("options", build))
 
 
 @api_bp.route("/analytics/wai-api-statistics/summary", methods=["GET"])
 @roles_required("admin", "local_admin", "verifier", "data_manager", "analytics_viewer", "optometrist", "ophthalmologist", "field_optometrist", "field_ophthalmologist")
 def wai_api_statistics_summary():
-    with get_db_session() as db:
-        payload = get_summary(db, current_user, _filters_from_request())
-    return jsonify(_serialize(payload))
+    def build():
+        with get_db_session() as db:
+            return get_summary(db, current_user, _filters_from_request())
+
+    return jsonify(_cached_payload("summary", build))
 
 
 @api_bp.route("/analytics/wai-api-statistics/images", methods=["GET"])

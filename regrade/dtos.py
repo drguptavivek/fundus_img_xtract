@@ -118,6 +118,15 @@ class CreateRegradeTasksInput:
             if value is not None and value not in _SCALAR_FILTER_VALUES[name]:
                 raise invalid(f"filters.{name} contains an invalid value.")
             filters[name] = value
+        # The Project filter also offers the project-less groups "Direct Image"
+        # and "Legacy ZIP"; they narrow the task set instead of scoping a project.
+        from utils.discrepancy_filters import UNASSIGNED_TASK_SOURCES
+
+        raw_project = payload.get("project_id")
+        unassigned_source = raw_project if isinstance(raw_project, str) and raw_project in UNASSIGNED_TASK_SOURCES else None
+        if unassigned_source:
+            payload = {**payload, "project_id": None}
+        filters["unassigned_source"] = unassigned_source
         return cls(
             disease_id=_required_positive_int(payload, "disease_id"),
             assigned_to_user_id=_required_positive_int(payload, "assigned_to_user_id"),

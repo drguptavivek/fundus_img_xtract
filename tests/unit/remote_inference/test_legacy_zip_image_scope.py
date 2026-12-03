@@ -29,3 +29,11 @@ def test_present_images_with_missing_labels_are_not_reported_as_missing_files():
     assert not images
     assert 'No fundus images have a clear OD/OS label.' in issues
     assert 'No supported fundus images are present.' not in issues
+
+
+def test_manual_batch_accepts100_and_rejects101():
+    from remote_inference.legacy_zip.service import ManualSelection, LegacyError
+    selection = ManualSelection.parse({'encounter_ids': list(range(1, 101)), 'workflows': ['dr_dme']})
+    assert len(selection.encounter_ids) == 100
+    with pytest.raises(LegacyError, match='1–100'):
+        ManualSelection.parse({'encounter_ids': list(range(1, 102)), 'workflows': ['dr_dme']})

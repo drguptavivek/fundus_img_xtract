@@ -3,9 +3,9 @@
   const root = document.getElementById('legacy-wai');
   if (!root) return;
   const el = id => document.getElementById(`legacy-${id}`);
-  let page = 1, total = 0, rows = [], busy = false, timer, loadVersion = 0;
+  let page = 1, pageSize = 100, total = 0, rows = [], busy = false, timer, loadVersion = 0;
   const initial = new URLSearchParams(window.location.search);
-  if (initial.get('laterality') === 'ambiguous') el('laterality').value = 'ambiguous';
+  if (['all', 'ambiguous', 'both_eyes'].includes(initial.get('laterality'))) el('laterality').value = initial.get('laterality');
   const selectedWorkflows = () => el('workflow').value === 'both' ? ['dr_dme', 'glaucoma'] : [el('workflow').value];
   const message = (text, error = false) => { el('message').textContent = text; el('message').className = `alert alert-${error ? 'danger' : 'info'}`; };
   function presence(cell, present) {
@@ -53,11 +53,11 @@
       el('rows').append(tr);
     }
     el('page').textContent = `Page ${page}`;
-    el('total').textContent = `${total} ZIP encounters awaiting inference; select up to 25 per batch.`;
+    el('total').textContent = `${total} ZIP encounters awaiting inference; select up to 100 per batch.`;
     el('run').disabled = !eligibleCount;
     el('all').disabled = !eligibleCount;
     if (!rows.length) tableMessage('No pending ZIP encounters match these filters.');
-    el('prev').disabled = page === 1; el('next').disabled = page * 25 >= total;
+    el('prev').disabled = page === 1; el('next').disabled = page * pageSize >= total;
   }
   function tableMessage(text) {
     const tr = document.createElement('tr'), td = document.createElement('td');
@@ -80,7 +80,7 @@
       const direct = el('source').value === 'direct';
       const data = await api(`${direct ? root.dataset.directUrl : root.dataset.candidatesUrl}?${query}`);
       if (version !== loadVersion) return;
-      rows = data.rows; total = data.total;
+      rows = data.rows; total = data.total; pageSize = data.page_size || (direct ? 25 : 100);
       const labValue = el('lab').value;
       el('lab').replaceChildren(new Option('All permitted labs', ''));
       for (const lab of data.labs) el('lab').append(new Option(lab.name, lab.id));
@@ -113,7 +113,7 @@
     el('run').disabled = true; el('all').disabled = true;
     if (!rows.length) tableMessage('No pending direct uploads match these filters.');
     el('page').textContent = `Page ${page}`;
-    el('prev').disabled = page === 1; el('next').disabled = page * 25 >= total;
+    el('prev').disabled = page === 1; el('next').disabled = page * pageSize >= total;
   }
   async function poll(url) {
     clearTimeout(timer);

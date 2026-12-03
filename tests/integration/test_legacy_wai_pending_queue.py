@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from models import (DiabeticRetinopathyReport, GlaucomaReport, EncounterFile, GradingTask,
-    DirectImageUpload, Grade, DiseaseGrading, Project)
+    DirectImageUpload, Grade, DiseaseGrading, Project, PatientEncounters, ZipFile)
 from remote_inference import dr_dme_service
 from remote_inference.legacy_zip import service
 from remote_inference.legacy_zip.direct_candidates import list_pending
@@ -57,6 +57,36 @@ def test_presence_filters_reject_invalid_values(args):
         service.Filters.parse(args)
 
 
+def test_both_eyes_filter_requires_at_least_one_of_each_and_keeps_whole_encounter(legacy):
+    filters = service.Filters.parse({'status': 'outstanding', 'laterality': 'both_eyes'})
+    assert service.list_candidates(legacy.user.id, filters).total == 0
+    second = EncounterFile(patient_encounter_id=legacy.encounter.id, filename=uuid4().hex+'.jpg',
+        file_type='image', eye_side='OD')
+    legacy.db.add(second); legacy.db.flush()
+    assert service.list_candidates(legacy.user.id, filters).total == 0
+    second.eye_side = ' OS '
+    legacy.db.add(EncounterFile(patient_encounter_id=legacy.encounter.id, filename=uuid4().hex+'.jpg',
+        file_type='image', eye_side='cannot_tell'))
+    legacy.db.flush(); legacy.db.expire(legacy.encounter, ['encounter_files'])
+    page = service.list_candidates(legacy.user.id, filters)
+    assert page.total == 1 and page.rows[0].image_count == 3
+    assert page.rows[0].eyes == {'right': 1, 'left': 1}
+
+
+def test_zip_page_can_select_more_than25_up_to100(legacy):
+    for index in range(25):
+        archive = ZipFile(zip_filename=uuid4().hex+'.zip', md5_hash=uuid4().hex,
+            upload_date=legacy.encounter.zip_file.upload_date)
+        legacy.db.add(archive); legacy.db.flush()
+        legacy.db.add(PatientEncounters(name='Batch test', patient_id=f'BATCH-{index}',
+            capture_date='2025-04-01', capture_date_dt=legacy.encounter.capture_date_dt,
+            zip_file_id=archive.id, is_set_based=False, lab_unit_id=legacy.encounter.lab_unit_id,
+            encounter_verified_status='verified'))
+    legacy.db.flush()
+    page = service.list_candidates(legacy.user.id, service.Filters())
+    assert page.page_size == 100 and len(page.rows) == 26
+
+
 def test_queue_includes_unverified_and_deep_links_first_missing_eye(legacy, auth_client_factory):
     legacy.encounter.encounter_verified_status = None
     legacy.image.eye_side = 'cannot_tell'
@@ -71,7 +101,7 @@ def test_queue_includes_unverified_and_deep_links_first_missing_eye(legacy, auth
     assert page.status_code == 200 and b'data-metadata-url' not in page.data
     assert b'Remidio DR report' in page.data
     assert b'id="legacy-reports"' not in page.data and b'id="legacy-disease"' not in page.data
-    assert b'-pending-v3' in page.data
+    assert b'-pending-v4' in page.data
     assert b'id="legacy-missing-eyes"' not in page.data
     assert b'<option value="both">Either DR/DME or glaucoma</option>' in page.data
 

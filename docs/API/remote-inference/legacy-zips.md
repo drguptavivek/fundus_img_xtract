@@ -4,7 +4,9 @@ The **Upload → Legacy ZIP WAI inference** page at
 `/uploads/legacy-zips/wadhwani_inference` processes existing classical ZIP encounters
 without assigning a project or converting their images. It also links from the
 project WAI page. This feature has no ingestion hook, Beat schedule, automatic
-submission, or mass selection beyond the current page (maximum 25 encounters).
+submission, or mass selection beyond the current page (maximum 100 encounters).
+Use **Select all eligible encounters on this page** above the table to select
+the current page's ready encounters; it does not select records on other pages.
 
 ## Eligibility and image selection
 
@@ -42,6 +44,10 @@ Candidate query additions:
   nested metadata), never the request-only120 fallback. Numeric0 and numeric or
   string ages such as74 count as present. Direct uploads have no encounter age
   and return no rows for present.
+- `laterality=both_eyes`: selects encounters containing at least one recognized
+  OD/right image and at least one OS/left image. Additional unlabelled images do
+  not exclude the encounter. This selects whole encounters and does not change
+  the images selected for inference.
 
 - `report_status=all|dr|glaucoma|both|none`: DR and glaucoma mean that report only;
   both requires both Remidio report records, none requires neither.
@@ -131,7 +137,7 @@ Optional query parameters:
 
 - `start`, `end`: inclusive **capture** dates in `YYYY-MM-DD`.
 - `lab_id`: one permitted Lab Unit ID.
-- `page`: positive integer; pages contain at most 25 encounters.
+- `page`: positive integer; ZIP pages contain at most 100 encounters (direct upload pages remain 25).
 - `workflow`: `dr_dme` (default) or `glaucoma`, for status filtering.
 - `status`: `all` (default), `pending`, `failed`, `success`.
 
@@ -169,7 +175,7 @@ returns 410 without modifying data. JSON returns
 {"encounter_ids": [123, 124], "workflows": ["dr_dme", "glaucoma"]}
 ```
 
-Select 1–25 distinct integer IDs and one or both workflows. Both must be eligible
+Select 1–100 distinct integer IDs and one or both workflows. Both must be eligible
 when both are requested. Ineligible selection returns 409 with the reason; no
 partial subset is queued. Invalid request shape returns 400. Returns HTTP 202:
 

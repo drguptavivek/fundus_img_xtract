@@ -100,3 +100,23 @@ test('row Submit queues only ready unfinished workflows for that encounter', asy
   await button.handlers.click(); await flush();
   assert.deepEqual(calls, [{encounter_ids: [1], workflows: ['glaucoma']}]);
 });
+
+test('ZIP pagination uses100 records per page reported by the server', async () => {
+  const get = setup(async () => ({ok: true, headers: {get: () => 'application/json'},
+    json: async () => ({success: true, rows: [candidate], total: 100, page_size: 100, labs: [], diseases: []})}));
+  await flush();
+  assert.equal(get('legacy-next').disabled, true);
+  assert.match(get('legacy-total').textContent, /up to 100 per batch/);
+});
+
+test('Select all checks only eligible encounters on the100-row page', async () => {
+  const rows = Array.from({length: 100}, (_, index) => ({...candidate, id: index + 1,
+    workflows: index === 0 ? {dr_dme: {...candidate.workflows.dr_dme, eligible: false},
+      glaucoma: {...candidate.workflows.glaucoma, eligible: false}} : candidate.workflows}));
+  const get = setup(async () => response(rows)); await flush();
+  const choices = get('legacy-rows').children.map(tr => tr.children[0].children[0]);
+  get('legacy-wai').querySelectorAll = () => choices.filter(choice => !choice.disabled);
+  get('legacy-all').checked = true; get('legacy-all').handlers.change();
+  assert.equal(choices.filter(choice => choice.checked).length, 99);
+  assert.equal(Boolean(choices[0].checked), false);
+});

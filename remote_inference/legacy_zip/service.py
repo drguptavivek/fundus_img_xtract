@@ -22,7 +22,7 @@ from .images import select_images
 
 JOB_TYPE = "legacy_zip_wai_manual"
 WORKFLOWS = frozenset({"dr_dme", "glaucoma"})
-MAX_ENCOUNTERS = 25
+MAX_ENCOUNTERS = 100
 logger = logging.getLogger("wai")
 
 
@@ -71,7 +71,7 @@ class Filters:
                 raise ValueError()
             if report_status not in ('all', 'dr', 'glaucoma', 'both', 'none') or (disease_id is not None and disease_id < 1):
                 raise ValueError()
-            if workflow not in (*WORKFLOWS, 'both') or status not in ('all', 'pending', 'failed', 'success', 'outstanding') or laterality not in ('all', 'ambiguous'):
+            if workflow not in (*WORKFLOWS, 'both') or status not in ('all', 'pending', 'failed', 'success', 'outstanding') or laterality not in ('all', 'ambiguous', 'both_eyes'):
                 raise ValueError()
             return cls(start, end, lab, page, workflow, status, laterality, report_status, disease_id, age_status, *presence)
         except (ValueError, TypeError):
@@ -89,7 +89,7 @@ class ManualSelection:
             raise LegacyError('Provide encounter_ids and workflows only.')
         ids, workflows = payload['encounter_ids'], payload['workflows']
         if not isinstance(ids, list) or not ids or len(ids) > MAX_ENCOUNTERS or any(type(i) is not int or i < 1 for i in ids) or len(set(ids)) != len(ids):
-            raise LegacyError('Select 1–25 distinct encounter IDs.')
+            raise LegacyError('Select 1–100 distinct encounter IDs.')
         if not isinstance(workflows, list) or not workflows or any(not isinstance(w, str) or w not in WORKFLOWS for w in workflows) or len(set(workflows)) != len(workflows):
             raise LegacyError('Choose dr_dme, glaucoma, or both.')
         return cls(tuple(ids), tuple(workflows))
@@ -136,7 +136,7 @@ class CandidatePage:
     rows: tuple[Candidate, ...]
     page: int
     total: int
-    page_size: int = 25
+    page_size: int = MAX_ENCOUNTERS
     labs: tuple[dict, ...] = ()
     diseases: tuple[dict, ...] = ()
 
@@ -202,9 +202,10 @@ def readiness(encounter, models, db):
     return images, dr, {'dr_dme': dr_issues, 'glaucoma': gl_issues}
 
 
-def _labelled_eye_clause():
+def _labelled_eye_clause(eye=None):
     normalized = func.lower(func.replace(func.trim(func.coalesce(EncounterFile.eye_side, '')), '_', ' '))
-    return normalized.in_(('od', 'r', 'right', 'right eye', 'os', 'l', 'left', 'left eye'))
+    right, left = ('od', 'r', 'right', 'right eye'), ('os', 'l', 'left', 'left eye')
+    return normalized.in_(right if eye == 'right' else left if eye == 'left' else right + left)
 
 
 def _image_disease_query():
@@ -292,8 +293,14 @@ def list_candidates(user_id, filters):
                 EncounterFile.patient_encounter_id == PatientEncounters.id,
                 ~_labelled_eye_clause(),
             ).correlate(PatientEncounters).exists())
+        elif filters.laterality == 'both_eyes':
+            for eye in ('right', 'left'):
+                query = query.filter(select(EncounterFile.id).where(
+                    EncounterFile.patient_encounter_id == PatientEncounters.id,
+                    _labelled_eye_clause(eye),
+                ).correlate(PatientEncounters).exists())
         total = query.count()
-        encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit), selectinload(PatientEncounters.dr_reports), selectinload(PatientEncounters.glaucoma_reports)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*25).limit(25).all()
+        encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit), selectinload(PatientEncounters.dr_reports), selectinload(PatientEncounters.glaucoma_reports)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*MAX_ENCOUNTERS).limit(MAX_ENCOUNTERS).all()
         ids = [e.id for e in encounters]
         disease_names = {}
         for eid, name in db.execute(_image_disease_query().with_only_columns(EncounterFile.patient_encounter_id, Disease.name).join(Disease, Disease.id == GradingTask.disease_id).where(EncounterFile.patient_encounter_id.in_(ids)).distinct()):

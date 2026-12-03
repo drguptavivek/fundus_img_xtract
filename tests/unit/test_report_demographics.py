@@ -140,3 +140,32 @@ def test_backfill_requests_the_missing_field_not_already_stored_sex(monkeypatch)
     item=backfill.WorkItem(545,(backfill.Source('report.pdf'),),('patient_age_yrs',))
     assert backfill.extract_item(item)==Demographics(70,'female')
     assert captured==[('patient_age_yrs',)]
+
+
+@pytest.mark.parametrize('age,enlarge',[(55,False),(57,True),(76,False)])
+def test_tight_age_line_fallback_keeps_confidence_and_requires_agreement(monkeypatch,age,enlarge):
+    import sys
+    from PIL import Image
+    from report_ocr import demographics
+    image=Image.new('RGB',(2480,3509),'white')
+    width=int(2480*.88)-int(2480*.69)
+    height=int(3509*.145)-int(3509*.125)
+    def ocr(crop,**kwargs):
+        expected=(width*3,height*3) if enlarge else (width,height)
+        if crop.size==expected:
+            return {'text':['Age:',str(age)],'conf':[96,93]}
+        return {'text':[],'conf':[]}
+    monkeypatch.setitem(sys.modules,'pytesseract',SimpleNamespace(image_to_data=ocr,Output=SimpleNamespace(DICT='dict')))
+    assert demographics.extract_from_image(image).age==age
+    assert demographics.MIN_CONFIDENCE==85
+
+
+def test_tight_age_line_still_omits_low_confidence_or_disagreeing_reads(monkeypatch):
+    import sys
+    from PIL import Image
+    from report_ocr import demographics
+    image=Image.new('RGB',(2480,3509),'white')
+    def ocr(crop,**kwargs):
+        return {'text':['Age:','55'],'conf':[96,60]}
+    monkeypatch.setitem(sys.modules,'pytesseract',SimpleNamespace(image_to_data=ocr,Output=SimpleNamespace(DICT='dict')))
+    assert demographics.extract_from_image(image).age is None

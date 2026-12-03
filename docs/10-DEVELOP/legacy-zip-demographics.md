@@ -11,7 +11,9 @@ are preserved. No source PDF/page metadata or review flags are added.
 The sampled 300 dpi A4 pages are 2480×3509 pixels. DR fields occur near y=460;
 glaucoma age near y=783 and gender near y=906. The extractor reads that header
 band, reconstructs visual word order and checks independent OCR layout modes.
-It retries small label/value crops when needed. Unclear, conflicting,
+It retries small label/value crops when needed. A final tight age-line fallback
+excludes the rule/date line and, when useful, enlarges the crop; block/line OCR
+modes must still agree at confidence 85 or higher. Unclear, conflicting,
 low-confidence or unsupported age units are omitted, not guessed. A clear field
 may be filled while the other remains empty. One clear report page is sufficient. If that page does not yield a still-missing
 field, the next page of the same PDF is tried (for example, glaucoma after DR).

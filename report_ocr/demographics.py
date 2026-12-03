@@ -97,6 +97,25 @@ def extract_from_image(image) -> Demographics:
                 candidates.append(values[0])
         if candidates and len(set(candidates))==1:
             agreed[field]=candidates[0]
+    if 'age' not in agreed:
+        from PIL import Image, ImageOps
+        # Sparse page segmentation misreads a few otherwise clear digit pairs.
+        # Isolate the labelled age line, excluding the rule/date line, then
+        # require two appropriate line layouts to agree at the same confidence.
+        candidates=[]
+        for left,top,right,bottom in ((.69,.125,.88,.145),(.65,.214,.90,.238)):
+            line=image.crop((int(image.width*left),int(image.height*top),int(image.width*right),int(image.height*bottom)))
+            enlarged=ImageOps.autocontrast(line.convert('L')).resize((line.width*3,line.height*3),Image.Resampling.LANCZOS)
+            for variant in (line,enlarged):
+                values=[]
+                for mode in (6,7):
+                    data=pytesseract.image_to_data(variant,config=f'--psm {mode}',output_type=pytesseract.Output.DICT,timeout=30)
+                    values.append(parse_ocr_data(data).age)
+                if values[0] is not None and values[0]==values[1]:
+                    candidates.append(values[0])
+                    break
+        if candidates and len(set(candidates))==1:
+            agreed['age']=candidates[0]
     return Demographics(**agreed)
 
 

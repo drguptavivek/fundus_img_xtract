@@ -166,11 +166,13 @@ def evaluate_encounter(encounter: PatientEncounters, *, require_verified: bool =
     except (TypeError, ValueError):
         parsed_age = -1
     age = parsed_age if 0 <= parsed_age <= 120 else None
-    if age is None:
+    legacy = bool(encounter.zip_file_id and not encounter.is_set_based)
+    missing_age = _patient_value(encounter, "age", "patient_age_yrs", "age", "patient_age", "age_yrs") in (None, "")
+    if age is None and not (legacy and missing_age):
         issues.append("Patient age must be between 0 and 120.")
     parsed_sex = str(_patient_value(encounter, "sex", "sex", "gender") or "").strip().lower()
     sex = parsed_sex if parsed_sex in {"male", "female", "other"} else None
-    if sex is None:
+    if sex is None and not (legacy and not parsed_sex):
         issues.append("Patient sex must be male, female, or other.")
 
     if encounter.zip_file_id and not encounter.is_set_based:
@@ -248,9 +250,12 @@ def _patient_payload(encounter: PatientEncounters) -> dict[str, Any]:
     # macula image (missing/poor-quality second eye) is a data-completeness gap, not a
     # monocular patient, so it must be sent as False unless the patient's own record
     # says True; the upstream API should never have to guess from a missing key.
+    age = _patient_value(encounter, "age", "patient_age_yrs", "age", "patient_age", "age_yrs")
+    if encounter.zip_file_id and not encounter.is_set_based and age in (None, ""):
+        age = 120
     payload: dict[str, Any] = {
         "patient_id": str(_patient_value(encounter, "patient_id", "hospital_UHID", "mrn", "uhid")),
-        "age": int(_patient_value(encounter, "age", "patient_age_yrs", "age", "patient_age", "age_yrs")),
+        "age": int(age),
         "is_monocular": _patient_value(encounter, "is_monocular", "is_monocular") is True,
     }
     sex = str(_patient_value(encounter, "sex", "sex", "gender") or "").strip().lower()
@@ -422,6 +427,14 @@ def run_encounter_inference(
             for row in eligibility.images
         ]
         run.request_manifest_json = {"patient": _patient_payload(encounter), "images": manifest}
+        if encounter.zip_file_id and not encounter.is_set_based:
+            assumptions = {}
+            if eligibility.age is None:
+                assumptions['age'] = {'value': 120, 'reason': 'Missing patient age; operator-authorized request-only fallback.'}
+            if eligibility.sex is None:
+                assumptions['sex'] = {'action': 'omitted', 'reason': 'Missing patient sex; optional upstream field.'}
+            if assumptions:
+                run.request_manifest_json = {**run.request_manifest_json, 'demographic_assumptions': assumptions}
         if existing is None:
             db.add(run)
             db.flush()

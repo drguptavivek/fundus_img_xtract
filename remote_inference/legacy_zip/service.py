@@ -41,6 +41,8 @@ class Filters:
     workflow: str = "dr_dme"
     status: str = "all"
     laterality: str = "all"
+    report_status: str = "all"
+    disease_id: int | None = None
 
     @classmethod
     def parse(cls, args):
@@ -54,9 +56,13 @@ class Filters:
             workflow = args.get('workflow', 'dr_dme')
             status = args.get('status', 'all')
             laterality = args.get('laterality', 'all')
-            if workflow not in WORKFLOWS or status not in ('all', 'pending', 'failed', 'success') or laterality not in ('all', 'ambiguous'):
+            report_status = args.get('report_status', 'all')
+            disease_id = int(args['disease_id']) if args.get('disease_id') else None
+            if report_status not in ('all', 'dr', 'glaucoma', 'both', 'none') or (disease_id is not None and disease_id < 1):
                 raise ValueError()
-            return cls(start, end, lab, page, workflow, status, laterality)
+            if workflow not in (*WORKFLOWS, 'both') or status not in ('all', 'pending', 'failed', 'success', 'outstanding') or laterality not in ('all', 'ambiguous'):
+                raise ValueError()
+            return cls(start, end, lab, page, workflow, status, laterality, report_status, disease_id)
         except (ValueError, TypeError):
             raise LegacyError('Invalid capture-date range, lab or page.') from None
 
@@ -105,6 +111,11 @@ class Candidate:
     sex: str | None
     workflows: dict
     ambiguous_image_count: int = 0
+    has_dr_report: bool = False
+    has_glaucoma_report: bool = False
+    image_diseases: tuple[str, ...] = ()
+    patient_id: str | None = None
+    review_image_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +125,7 @@ class CandidatePage:
     total: int
     page_size: int = 25
     labs: tuple[dict, ...] = ()
+    diseases: tuple[dict, ...] = ()
 
     def to_dict(self):
         return asdict(self)
@@ -182,8 +194,21 @@ def _labelled_eye_clause():
     return normalized.in_(('od', 'r', 'right', 'right eye', 'os', 'l', 'left', 'left eye'))
 
 
+def _image_disease_query():
+    # Historical ZIPs have no image disease column. Use their existing task
+    # assignments, excluding tasks introduced by these WAI inference workflows.
+    return select(GradingTask.disease_id).join(EncounterFile, EncounterFile.id == GradingTask.encounter_file_id).where(
+        func.coalesce(GradingTask.task_source, '').notin_(('legacy_wai_manual', 'madhunetra_dr_dme')))
+
+
 def status_clause(models, workflow, status):
-    from sqlalchemy import true, false
+    from sqlalchemy import true, false, or_
+    if workflow == 'both':
+        if status != 'outstanding':
+            raise LegacyError('Both workflows require outstanding status.')
+        return or_(*(status_clause(models, w, status) for w in WORKFLOWS))
+    if status == 'outstanding':
+        return ~status_clause(models, workflow, 'success') if models[workflow] else true()
     if status == 'all':
         return true()
     model = models[workflow]
@@ -213,21 +238,38 @@ def list_candidates(user_id, filters):
         models = integrations(db)
         lab_option = aliased(LabUnit)
         labs = tuple({'id': lid, 'name': name} for lid, name in scoped(db, user).join(lab_option, lab_option.id == PatientEncounters.lab_unit_id).with_entities(lab_option.id, lab_option.name).distinct().order_by(lab_option.name).all())
-        query = scoped(db, user).filter(PatientEncounters.encounter_verified_status == 'verified', status_clause(models, filters.workflow, filters.status))
+        from models import Disease
+        disease_rows = _image_disease_query().where(EncounterFile.patient_encounter_id.in_(scoped(db, user).with_entities(PatientEncounters.id)))
+        diseases = tuple({'id': d.id, 'name': d.name} for d in db.scalars(select(Disease).where(Disease.id.in_(disease_rows)).order_by(Disease.name)))
+        query = scoped(db, user).filter(status_clause(models, filters.workflow, filters.status))
+        if filters.status != 'outstanding':
+            query = query.filter(PatientEncounters.encounter_verified_status == 'verified')
         if filters.start:
             query = query.filter(PatientEncounters.capture_date_dt >= filters.start)
         if filters.end:
             query = query.filter(PatientEncounters.capture_date_dt <= filters.end)
         if filters.lab_id:
             query = query.filter(PatientEncounters.lab_unit_id == filters.lab_id)
+        if filters.report_status != 'all':
+            has_dr, has_gl = PatientEncounters.dr_reports.any(), PatientEncounters.glaucoma_reports.any()
+            query = query.filter(has_dr if filters.report_status in ('dr', 'both') else ~has_dr,
+                                 has_gl if filters.report_status in ('glaucoma', 'both') else ~has_gl)
+        if filters.disease_id:
+            query = query.filter(_image_disease_query().where(
+                EncounterFile.patient_encounter_id == PatientEncounters.id,
+                GradingTask.disease_id == filters.disease_id,
+            ).correlate(PatientEncounters).exists())
         if filters.laterality == 'ambiguous':
             query = query.filter(select(EncounterFile.id).where(
                 EncounterFile.patient_encounter_id == PatientEncounters.id,
                 ~_labelled_eye_clause(),
             ).correlate(PatientEncounters).exists())
         total = query.count()
-        encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*25).limit(25).all()
+        encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit), selectinload(PatientEncounters.dr_reports), selectinload(PatientEncounters.glaucoma_reports)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*25).limit(25).all()
         ids = [e.id for e in encounters]
+        disease_names = {}
+        for eid, name in db.execute(_image_disease_query().with_only_columns(EncounterFile.patient_encounter_id, Disease.name).join(Disease, Disease.id == GradingTask.disease_id).where(EncounterFile.patient_encounter_id.in_(ids)).distinct()):
+            disease_names.setdefault(eid, []).append(name)
         dr_runs = {r.patient_encounter_id: r for r in db.execute(select(EncounterAIInferenceRun).options(selectinload(EncounterAIInferenceRun.image_results).selectinload(EncounterAIImageResult.target_results).selectinload(EncounterAITargetResult.output_target)).where(EncounterAIInferenceRun.patient_encounter_id.in_(ids), EncounterAIInferenceRun.ai_model_id == models['dr_dme'].ai_model_id)).scalars()} if models['dr_dme'] else {}
         image_ids = [i.id for e in encounters for i in e.encounter_files]
         graded = set()
@@ -246,8 +288,8 @@ def list_candidates(user_id, filters):
             rows.append(Candidate(e.id, e.uuid, e.capture_date_dt.isoformat() if e.capture_date_dt else None, e.lab_unit.name, len(e.encounter_files), {eye: sum(i.eye == eye for i in images) for eye in ('right','left')}, dr.age, dr.sex, {
                 'dr_dme': {'eligible': not blockers['dr_dme'], 'issues': blockers['dr_dme'], 'status': dr_status, 'error': run.error_message if run else None, 'report_id': run.report_id if run else None, 'results': [{'image_id': image.encounter_file_id, 'eye': image.submitted_eye, 'quality': image.quality_state, 'grades': {target.output_target.target_key: target.mapped_grade for target in image.target_results}} for image in run.image_results] if run else []},
                 'glaucoma': {'eligible': not blockers['glaucoma'], 'issues': blockers['glaucoma'], 'status': gl_status, 'graded_images': complete},
-            }, ambiguous_image_count=sum(normalize_eye(image.eye_side) is None for image in e.encounter_files)))
-        return CandidatePage(tuple(rows), filters.page, total, labs=labs)
+            }, ambiguous_image_count=sum(normalize_eye(image.eye_side) is None for image in e.encounter_files), has_dr_report=bool(e.dr_reports), has_glaucoma_report=bool(e.glaucoma_reports), image_diseases=tuple(sorted(disease_names.get(e.id, []))), patient_id=e.patient_id, review_image_id=next((image.id for image in e.encounter_files if normalize_eye(image.eye_side) is None), None)))
+        return CandidatePage(tuple(rows), filters.page, total, labs=labs, diseases=diseases)
 
 
 def save_patient_metadata(user_id: int, encounter_id: int, metadata_input: PatientMetadata):

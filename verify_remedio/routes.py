@@ -715,8 +715,15 @@ def verify_edit(encounter_id: int):
         if _missing_image_tags(db, encounter.id, current_user) > 0:
             can_encounter_verify = False
 
+        from remote_inference.dr_dme_service import evaluate_encounter
+        patient_details = evaluate_encounter(encounter)
+        requested_image = request.args.get('image_id', type=int)
+        if requested_image:
+            images = sorted(images, key=lambda image: image.id != requested_image)
         return render_template(
             "verify_remedio/edit.html",
+            patient_age=patient_details.age,
+            patient_sex=patient_details.sex,
             encounter=encounter,
             images=images,
             dr_reports=dr_reports,

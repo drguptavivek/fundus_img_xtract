@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Legacy ZIP WAI inference{% endblock %}
 {% block content %}
-<div id="legacy-wai" data-candidates-url="{{ url_for('fundus_api.legacy_zip_wai_candidates') }}" data-jobs-url="{{ url_for('fundus_api.legacy_zip_wai_create_job') }}" data-metadata-url="{{ url_for('fundus_api.legacy_zip_wai_patient_metadata', encounter_id=0) }}">
+<div id="legacy-wai" data-candidates-url="{{ url_for('fundus_api.legacy_zip_wai_candidates') }}" data-direct-url="{{ url_for('fundus_api.legacy_wai_direct_candidates') }}" data-jobs-url="{{ url_for('fundus_api.legacy_zip_wai_create_job') }}">
   <h1 class="h3">Legacy ZIP WAI inference</h1>
   <p>Manually process verified ZIP encounters without a project. Fundus images with clear OD/OS labels are included; images with unclear labels are skipped. At least one labelled image is required. Disc/macula focus is optional. Use encounter verification to correct skipped eye labels.</p>
   <div class="row g-2 align-items-end mb-3">
@@ -10,14 +10,16 @@
     <div class="col-sm-3"><label class="form-label" for="legacy-workflow">Inference</label><select class="form-select" id="legacy-workflow"><option value="dr_dme">DR/DME</option><option value="glaucoma">Glaucoma</option><option value="both">DR/DME and glaucoma</option></select></div>
     <div class="col-sm-3"><button type="button" class="btn btn-outline-primary" id="legacy-load">Load encounters</button></div>
     <div class="col-sm-3"><label class="form-label" for="legacy-lab">Lab</label><select class="form-select" id="legacy-lab"><option value="">All permitted labs</option></select></div>
-    <div class="col-sm-3"><label class="form-label" for="legacy-status">Inference status</label><select class="form-select" id="legacy-status"><option value="all">All</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="success">Complete</option></select></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-source">Source</label><select class="form-select" id="legacy-source"><option value="zip">ZIP encounters</option><option value="direct">Direct uploads</option></select></div>
     <div class="col-sm-3"><label class="form-label" for="legacy-laterality">Eye labels</label><select class="form-select" id="legacy-laterality"><option value="all">All encounters</option><option value="ambiguous">Ambiguous OD/OS only</option></select></div>
-    <div class="col-sm-6 small text-muted">Status filtering uses the selected model; when both are selected it uses DR/DME status. Existing successful results are reused.</div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-reports">Remidio report status</label><select class="form-select" id="legacy-reports"><option value="all">Any</option><option value="dr">DR only</option><option value="glaucoma">Glaucoma only</option><option value="both">Both</option><option value="none">None</option></select></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-disease">Image disease</label><select class="form-select" id="legacy-disease"><option value="">Any recorded disease</option></select></div>
   </div>
-  <p class="small text-muted">Use “Set OD/OS” to open an encounter in a new tab. Select the image, choose OD (Right) or OS (Left), then refresh this list after saving. Disc/macula focus is not required for WAI.</p>
+  <p class="small text-muted">Only records still needing the selected WAI inference are listed, including failed attempts. Edit patient details in verification. Missing ZIP age is sent as 120; missing sex is omitted. Request defaults do not change the patient record.</p>
+  <button type="button" class="btn btn-outline-primary mb-3" id="legacy-missing-eyes">Missing OD/OS</button>
   <div id="legacy-message" class="alert d-none" role="status"></div>
   <div class="d-flex gap-2 align-items-center mb-2"><button type="button" class="btn btn-primary" id="legacy-run">Run selected encounters</button><span id="legacy-total" class="text-muted"></span></div>
-  <div class="table-responsive"><table class="table align-middle"><thead><tr><th><input type="checkbox" id="legacy-all" class="form-check-input" aria-label="Select eligible encounters on this page"></th><th>Encounter / capture date</th><th>Lab / images</th><th>Patient metadata for DR/DME</th><th>Eligibility and results</th></tr></thead><tbody id="legacy-rows"></tbody></table></div>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th><input type="checkbox" id="legacy-all" class="form-check-input" aria-label="Select eligible encounters on this page"></th><th>Encounter / MRN / capture date</th><th>Lab / images / reports</th><th>Missing OD/OS</th><th>Patient details</th><th>Inference status</th></tr></thead><tbody id="legacy-rows"></tbody></table></div>
   <div class="d-flex gap-2 mb-3"><button type="button" id="legacy-prev" class="btn btn-outline-secondary">Previous</button><span id="legacy-page" class="align-self-center"></span><button type="button" id="legacy-next" class="btn btn-outline-secondary">Next</button></div>
   <section id="legacy-progress" class="card d-none" aria-live="polite"><div class="card-body"><h2 class="h5">Batch progress</h2><p id="legacy-job-state"></p><ul id="legacy-job-items"></ul></div></section>
 </div>

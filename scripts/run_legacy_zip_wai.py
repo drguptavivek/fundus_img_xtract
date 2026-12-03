@@ -74,7 +74,7 @@ def collect_plan(user_id,filters,workflows,status,limit,logger=None):
         if logger is not None:
             logger.info('Scanning candidate page=%s | matching encounters=%s | selected so far=%s',page,result.total,len(planned))
         for row in result.rows:
-            if isinstance(row.age, bool) or not isinstance(row.age, int) or not 0 <= row.age <= 120 or row.sex not in ('male', 'female', 'other'):
+            if (row.age is not None and (isinstance(row.age, bool) or not isinstance(row.age, int) or not 0 <= row.age <= 120)) or row.sex not in (None, 'male', 'female', 'other'):
                 skipped['missing_or_invalid_age_sex']+=1
                 continue
             needed=[]

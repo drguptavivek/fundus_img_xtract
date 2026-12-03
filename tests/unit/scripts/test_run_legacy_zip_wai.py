@@ -112,13 +112,22 @@ def test_interruption_leaves_accepted_job_running(cli,monkeypatch):
     assert len(calls)==1
 
 
-@pytest.mark.parametrize('age,sex',[(None,'female'),(55,None),(True,'male'),(-1,'male'),(121,'female'),(55,'unknown')])
+@pytest.mark.parametrize('age,sex',[(True,'male'),(-1,'male'),(121,'female'),(55,'unknown')])
 def test_cli_requires_valid_age_sex_for_all_requested_models(monkeypatch,age,sex):
     candidate=row(1)
     candidate.age=age;candidate.sex=sex
     monkeypatch.setattr(script.service,'list_candidates',lambda *a:SimpleNamespace(rows=(candidate,),page_size=25,total=1))
     plan,skipped=script.collect_plan(42,script.service.Filters(),('glaucoma',),'unfinished',None)
     assert not plan and skipped['missing_or_invalid_age_sex']==1
+
+
+@pytest.mark.parametrize('age,sex', [(None, 'female'), (55, None), (None, None)])
+def test_missing_demographics_use_shared_request_policy(monkeypatch, age, sex):
+    candidate = row(1)
+    candidate.age, candidate.sex = age, sex
+    monkeypatch.setattr(script.service, 'list_candidates', lambda *a: SimpleNamespace(rows=(candidate,), page_size=25, total=1))
+    plan, skipped = script.collect_plan(42, script.service.Filters(), ('dr_dme',), 'unfinished', None)
+    assert len(plan) == 1 and not skipped
 
 
 def test_skip_summary_groups_image_reasons_without_uuids(monkeypatch):

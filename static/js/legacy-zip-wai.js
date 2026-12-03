@@ -20,35 +20,51 @@
     el('all').checked = false;
     for (const row of rows) {
       const tr = document.createElement('tr');
-      const cells = Array.from({length: 5}, () => tr.appendChild(document.createElement('td')));
+      const cells = Array.from({length: 6}, () => tr.appendChild(document.createElement('td')));
       const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input legacy-choice'; check.value = row.id; check.setAttribute('aria-label', `Select ${row.uuid}`);
-      check.disabled = !selectedWorkflows().every(w => row.workflows[w].eligible);
+      const needed = selectedWorkflows().filter(w => !['success', ...(w === 'dr_dme' ? ['partial'] : [])].includes(row.workflows[w].status));
+      check.disabled = !needed.length || !needed.every(w => row.workflows[w].eligible);
       cells[0].append(check);
       const link = document.createElement('a'); link.href = `/verify_remedio/edit/${row.id}`; link.textContent = row.uuid;
-      link.href = row.verify_url || link.href;
-      cells[1].append(link, document.createElement('br'), row.capture_date || 'Unknown date');
-      cells[2].textContent = `${row.lab}: ${row.image_count} images (${row.eyes.right} OD / ${row.eyes.left} OS${row.ambiguous_image_count ? ' / ' + row.ambiguous_image_count + ' unclear' : ''})`;
-      const review = document.createElement('a'); review.href = row.verify_url; review.target = '_blank'; review.rel = 'noopener'; review.className = 'btn btn-sm btn-outline-primary mt-2'; review.textContent = row.ambiguous_image_count ? `Set OD/OS (${row.ambiguous_image_count})` : 'Open verification'; cells[1].append(document.createElement('br'), review);
-      const age = document.createElement('input'); age.type = 'number'; age.min = 0; age.max = 120; age.value = row.age ?? ''; age.className = 'form-control form-control-sm mb-1'; age.placeholder = 'Age at encounter'; age.setAttribute('aria-label', `Age at encounter ${row.uuid}`);
-      const sex = document.createElement('select'); sex.className = 'form-select form-select-sm mb-1'; sex.setAttribute('aria-label', `Sex for ${row.uuid}`);
-      for (const value of ['', 'male', 'female', 'other']) { const option = document.createElement('option'); option.value = value; option.textContent = value || 'Select sex'; sex.append(option); } sex.value = row.sex || '';
-      const save = document.createElement('button'); save.type = 'button'; save.className = 'btn btn-sm btn-outline-secondary'; save.textContent = 'Save metadata';
-      save.addEventListener('click', async () => { save.disabled = true; try { if (!age.value || !sex.value) throw new Error('Enter the known age and sex.'); await api(root.dataset.metadataUrl.replace('/0/', `/${row.id}/`), {method: 'PATCH', body: JSON.stringify({age: Number(age.value), sex: sex.value})}); await load(); message('Patient metadata saved.'); } catch (error) {message(error.message, true);} finally {save.disabled = false;} });
-      cells[3].append(age, sex, save);
-      for (const workflow of ['dr_dme', 'glaucoma']) { const detail = row.workflows[workflow]; const p = document.createElement('p'); p.className = 'small mb-1'; p.textContent = `${workflow === 'dr_dme' ? 'DR/DME' : 'Glaucoma'}: ${detail.status}${detail.issues.length ? ' — ' + detail.issues.join('; ') : ' — eligible'}${detail.error ? ' — ' + detail.error : ''}`; cells[4].append(p); if (detail.results?.length) { const summary = document.createElement('p'); summary.className = 'small'; summary.textContent = detail.results.map(image => `${image.eye}: ${Object.entries(image.grades).map(([target, grade]) => `${target.toUpperCase()} ${grade}`).join(', ')}`).join('; '); cells[4].append(summary); } }
+      link.href = row.review_url || row.verify_url || link.href;
+      link.target = '_blank'; link.rel = 'noopener';
+      cells[1].append(link, document.createElement('br'), `MRN: ${row.patient_id || 'Unknown'}`, document.createElement('br'), row.capture_date || 'Unknown date');
+      cells[2].textContent = `${row.lab}: ${row.image_count} images (${row.eyes.right} OD / ${row.eyes.left} OS). Missing OD/OS: ${row.ambiguous_image_count}. Remidio: ${row.has_dr_report ? 'DR' : ''}${row.has_dr_report && row.has_glaucoma_report ? ' + ' : ''}${row.has_glaucoma_report ? 'Glaucoma' : ''}${!row.has_dr_report && !row.has_glaucoma_report ? 'None' : ''}. Image disease: ${row.image_diseases.join(', ') || 'Not recorded'}.`;
+      const review = document.createElement('a'); review.href = row.review_url || row.verify_url; review.target = '_blank'; review.rel = 'noopener'; review.className = 'btn btn-sm btn-outline-primary mt-2'; review.textContent = row.ambiguous_image_count ? `Set OD/OS (${row.ambiguous_image_count})` : 'Open verification'; cells[1].append(document.createElement('br'), review);
+      const missing = document.createElement('span'); missing.className = `badge text-bg-${row.ambiguous_image_count ? 'warning' : 'success'}`; missing.textContent = String(row.ambiguous_image_count); cells[3].append(missing);
+      cells[4].textContent = `Age: ${row.age ?? 'Unknown (request uses 120)'}; sex: ${row.sex || 'Unknown (omitted from request)'}.`;
+      for (const workflow of selectedWorkflows()) { const detail = row.workflows[workflow]; const p = document.createElement('p'); p.className = 'small mb-1'; p.textContent = `${workflow === 'dr_dme' ? 'DR/DME' : 'Glaucoma'}: ${detail.status}${detail.issues.length ? ' — ' + detail.issues.join('; ') : needed.includes(workflow) ? ' — ready to submit' : ''}${detail.error ? ' — ' + detail.error : ''}`; cells[5].append(p); }
       el('rows').append(tr);
     }
     el('page').textContent = `Page ${page}`;
-    el('total').textContent = `${total} verified ZIP encounters; select up to 25 per batch.`;
+    el('total').textContent = `${total} ZIP encounters awaiting inference; select up to 25 per batch.`;
     el('prev').disabled = page === 1; el('next').disabled = page * 25 >= total;
   }
   async function load() {
-    const query = new URLSearchParams({page, workflow: selectedWorkflows()[0], status: el('status').value, laterality: el('laterality').value});
+    const query = new URLSearchParams({page, workflow: el('workflow').value, status: 'outstanding', laterality: el('laterality').value, report_status: el('reports').value});
+    if (el('disease').value) query.set('disease_id', el('disease').value);
     if (el('lab').value) query.set('lab_id', el('lab').value);
     if (el('start').value) query.set('start', el('start').value);
     if (el('end').value) query.set('end', el('end').value);
-    try { const data = await api(`${root.dataset.candidatesUrl}?${query}`); rows = data.rows; total = data.total; const labValue = el('lab').value; el('lab').replaceChildren(new Option('All permitted labs', '')); for (const lab of data.labs) el('lab').append(new Option(lab.name, lab.id)); el('lab').value = labValue; render(); }
+    try { const direct = el('source').value === 'direct'; const data = await api(`${direct ? root.dataset.directUrl : root.dataset.candidatesUrl}?${query}`); rows = data.rows; total = data.total; const labValue = el('lab').value; el('lab').replaceChildren(new Option('All permitted labs', '')); for (const lab of data.labs) el('lab').append(new Option(lab.name, lab.id)); el('lab').value = labValue; const diseaseValue = el('disease').value; el('disease').replaceChildren(new Option('Any recorded disease', '')); for (const disease of data.diseases) el('disease').append(new Option(disease.name, disease.id)); el('disease').value = diseaseValue; el('run').disabled = direct; el('all').disabled = direct; el('workflow').disabled = direct; if (direct) renderDirect(); else render(); }
     catch (error) { message(error.message, true); }
+  }
+  function renderDirect() {
+    el('rows').replaceChildren(); el('all').checked = false;
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const cells = Array.from({length: 6}, () => tr.appendChild(document.createElement('td')));
+      const link = document.createElement('a'); link.href = row.verify_url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Open verification';
+      cells[1].append(row.uuid, document.createElement('br'), link);
+      cells[2].textContent = `${row.lab}: 1 image. Disease: ${row.disease}. OD/OS: not recorded for direct uploads.`;
+      cells[3].textContent = 'Not recorded';
+      cells[4].textContent = 'No encounter demographics';
+      cells[5].textContent = `Glaucoma inference pending; verification: ${row.verification_status}. Direct uploads use their existing inference workflow.`;
+      el('rows').append(tr);
+    }
+    el('total').textContent = `${total} direct uploads awaiting glaucoma inference.`;
+    el('page').textContent = `Page ${page}`;
+    el('prev').disabled = page === 1; el('next').disabled = page * 25 >= total;
   }
   async function poll(url) {
     clearTimeout(timer);
@@ -63,6 +79,9 @@
   }
   el('load').addEventListener('click', () => { page = 1; load(); });
   el('workflow').addEventListener('change', () => {page = 1; load();});
+  for (const id of ['reports', 'disease', 'source']) el(id).addEventListener('change', () => {if (el('source').value === 'direct') el('workflow').value = 'glaucoma'; page = 1; load();});
+  el('missing-eyes').addEventListener('click', () => {el('source').value = 'zip'; el('laterality').value = 'ambiguous'; page = 1; load();});
+  window.addEventListener('focus', () => {if (!busy) load();});
   el('laterality').addEventListener('change', () => { const url = new URL(window.location.href); url.searchParams.set('laterality', el('laterality').value); window.history.replaceState({}, '', url); page = 1; load(); });
   el('prev').addEventListener('click', () => { if (page > 1) {page--; load();} });
   el('next').addEventListener('click', () => {page++; load();});

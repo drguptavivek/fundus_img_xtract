@@ -75,5 +75,5 @@ def test_all_ambiguous_still_blocks_both_workflows(legacy):
 
 
 def test_mixed_labels_still_require_valid_patient_demographics(legacy):
-    legacy.encounter.metadata_json = None
+    legacy.encounter.metadata_json = {'patient_age_yrs': 121, 'sex': 'invalid'}
     assert not dr_dme_service.evaluate_encounter(legacy.encounter).eligible

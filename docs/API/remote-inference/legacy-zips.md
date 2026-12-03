@@ -8,6 +8,49 @@ submission, or mass selection beyond the current page (maximum 25 encounters).
 
 ## Eligibility and image selection
 
+The browser page is a pending work queue. It requests `status=outstanding`, which
+includes failed/unattempted cases and unverified cases needing correction, while
+excluding completed results for the selected workflow. `workflow=both` lists an
+encounter when either model is unfinished; the existing general candidate API and
+operator CLI retain their explicit status filters. Report filters do not restrict
+which inference workflow may run.
+
+Candidate query additions:
+
+- `report_status=all|dr|glaucoma|both|none`: DR and glaucoma mean that report only;
+  both requires both Remidio report records, none requires neither.
+- `disease_id=<positive integer>`: existing image task disease assignment.
+  Historical ZIP files have no stored upload-disease column; WAI-created tasks
+  (`legacy_wai_manual`, `madhunetra_dr_dme`) are excluded from this filter so new
+  inference results do not become purported upload labels. Unknown stays unknown.
+- Responses include `patient_id` (MRN), `has_dr_report`, `has_glaucoma_report`,
+  `image_diseases`, `review_image_id`, `review_url`, and scoped `diseases` options.
+- Verification links open a new tab and select the first image with missing
+  OD/OS via `image_id`; selection can only reorder authorized encounter images.
+
+`GET /api/remote-inference/legacy-zips/direct-candidates` returns pending classical
+direct uploads for the existing glaucoma pathway. Authentication and the existing
+clinical Lab Unit/hospital scope apply; project uploads are excluded. Dates filter
+upload timestamps in UTC; report filters other than all/none and ambiguous-OD/OS
+return no direct rows because direct uploads have no such stored fields. Disease
+filters use the direct upload's actual `disease_id`. Responses contain `rows`
+(`id`, `uuid`, `lab`, `disease`, `created_at`, `verification_status`, `verify_url`),
+`total`, `page`, `page_size=25`, `labs`, and `diseases`. Successful AI grades for
+the linked model are excluded. The page links to the existing direct verification
+workflow; its ZIP batch button is disabled for direct uploads. No new direct
+DR/DME submission pathway is introduced. Example:
+
+```text
+GET /api/remote-inference/legacy-zips/candidates?status=outstanding&workflow=both&laterality=ambiguous&report_status=none
+GET /api/remote-inference/legacy-zips/direct-candidates?report_status=none
+```
+
+These reads need no CSRF token. Patient updates require session authentication,
+the same encounter scope, and CSRF (form token or `X-CSRFToken`); the verification
+POST accepts JSON above or form age/sex, redirects HTML forms with 303 to encounter
+verification, and returns 400 on invalid age/sex, 404 out of scope, or 409 while an
+inference job is active. No HTMX partial behavior is provided.
+
 Only encounters with a ZIP, `is_set_based=false`, `project_id=NULL` and
 `encounter_verified_status=verified` can run. ZIP verification is the authoritative
 OD/OS review. Send every `encounter_files` image with a clear OD/OS label;
@@ -18,8 +61,13 @@ parent/image lab/hospital lineage blocks the encounter with an explicit reason.
 Missing optional image-level lab/hospital fields inherit the authorized parent encounter scope, matching grading-task lineage rules; populated conflicting fields still block submission. JPEG and PNG are supported. `ambiguous_image_count` reports excluded images; they remain available in the OD/OS review queue.
 
 DR/DME additionally requires an enabled integration, valid output mappings,
-patient identifier (1–30 characters), known age (0–120), known sex
-(`male`, `female`, `other`), and at most ten images per eye. Images are submitted
+patient identifier (1–30 characters), age (0–120), and at most ten images per eye.
+For legacy ZIPs only, a missing age is sent as **120**, as authorized by the
+operator; missing sex is omitted (the provider documents sex as optional).
+Actual known age/sex are preserved and sent; invalid nonempty values still block
+DR/DME. These defaults never populate patient metadata. The stored request
+manifest records `demographic_assumptions` for fallback age and omitted sex.
+Images are submitted
 together under the original encounter UUID. More than ten images per eye blocks
 DR/DME rather than splitting or truncating. A single assessed eye is allowed;
 missing images never imply monocular status. Legacy patient age/sex may be entered
@@ -71,7 +119,7 @@ pending unless an ungraded image has a recorded failure. Invalid filters return
 
 ## Patient metadata
 
-`PATCH /api/remote-inference/legacy-zips/encounters/<id>/patient-metadata`
+`POST /api/verification/legacy-zips/encounters/<id>/patient-metadata`
 
 ```json
 {"age": 63, "sex": "female"}
@@ -79,7 +127,9 @@ pending unless an ungraded image has a recorded failure. Invalid filters return
 
 Age is age at capture, not current age. Only these two keys are accepted; malformed
 or unknown values return 400. This edits the original encounter's metadata using
-the same scope as candidate access, preserving unrelated metadata. Returns
+the same scope as candidate access, preserving unrelated metadata. The form lives
+only on encounter verification; the WAI page is read-only. The old WAI PATCH URL
+returns 410 without modifying data. JSON returns
 `{"success": true}`. It does not verify the ZIP or change eye labels.
 
 ## Queue a selected batch
@@ -163,7 +213,9 @@ Submit those encounters manually:
 docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache web uv run --no-sync scripts/run_legacy_zip_wai.py --user main_admin --workflow both --limit 50 --apply
 ```
 
-`--workflow` accepts `dr_dme`, `glaucoma`, or `both` (default). The operator CLI selects only encounters with a known valid integer age (0–120) and normalized sex, for either model. `--limit` counts
+`--workflow` accepts `dr_dme`, `glaucoma`, or `both` (default). Missing demographics
+use the request policy above; the CLI retains checks against invalid supplied
+age/sex and uses the shared workflow eligibility checks. `--limit` counts
 eligible **encounters**, not images; use 50/100/500 or omit for all eligible matches.
 `--start YYYY-MM-DD`, `--end YYYY-MM-DD` and `--lab-id ID` restrict capture dates/lab.
 The default `--status unfinished` includes pending/failed work and skips successful

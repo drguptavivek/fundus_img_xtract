@@ -35,6 +35,17 @@
     </div>
   </div>
 
+  {% if encounter.zip_file_id and not encounter.project_id and not encounter.is_set_based %}
+  <form method="post" action="{{ url_for('fundus_api.legacy_zip_verification_patient_metadata', encounter_id=encounter.id) }}" class="card card-body mb-3">
+    {{ csrf_field() }}
+    <h2 class="h6">Patient details</h2>
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-3"><label class="form-label" for="verified-age">Age at encounter</label><input id="verified-age" class="form-control" type="number" name="age" min="0" max="120" required value="{{ patient_age if patient_age is not none else '' }}"></div>
+      <div class="col-sm-3"><label class="form-label" for="verified-sex">Sex</label><select id="verified-sex" class="form-select" name="sex" required><option value="">Select known sex</option>{% for value in ('male', 'female', 'other') %}<option value="{{ value }}" {% if patient_sex == value %}selected{% endif %}>{{ value|capitalize }}</option>{% endfor %}</select></div>
+      <div class="col-sm-3"><button class="btn btn-outline-primary" type="submit">Save patient details</button></div>
+    </div>
+  </form>
+  {% endif %}
   <form id="encounter-form" method="post" action="{{ url_for('verify_remedio.verify_save', encounter_id=encounter.id) }}"
     data-submission-guard data-submission-busy-label="Saving…">
     {{ csrf_field() }}

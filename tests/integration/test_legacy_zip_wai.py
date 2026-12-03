@@ -76,11 +76,11 @@ def test_unknown_focus_included_and_missing_eye_blocks_entire_encounter(legacy):
     assert not legacy.queued
 
 
-def test_missing_patient_metadata_only_blocks_dr_and_can_be_saved(legacy):
+def test_missing_patient_metadata_uses_request_defaults_and_can_be_saved_in_verification(legacy):
     legacy.encounter.metadata_json=None
     legacy.db.flush()
     row=service.list_candidates(legacy.user.id,service.Filters()).rows[0]
-    assert not row.workflows['dr_dme']['eligible']
+    assert row.workflows['dr_dme']['eligible']
     assert row.workflows['glaucoma']['eligible']
     save_patient_metadata(legacy.user.id,legacy.encounter.id,{'age':62,'sex':'male'})
     assert dr_dme_service.evaluate_encounter(legacy.encounter).eligible

@@ -36,6 +36,8 @@ def encounter(
     attachments=(),
 ):
     return SimpleNamespace(
+        zip_file_id=None,
+        is_set_based=True,
         encounter_verified_status=verified,
         patient_id=patient_id,
         metadata_json={

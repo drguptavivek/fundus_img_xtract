@@ -93,11 +93,11 @@ def read_source(source):
 
 
 def extract_item(item):
-    """Read one chosen available PDF page, without recording source information."""
+    """Read the chosen PDF until its missing fields are clear; record no sources."""
     if not item.sources:
         return Demographics()
     value=read_source(item.sources[0])
-    return extract_pdf(value) if value is not None else Demographics()
+    return extract_pdf(value, required_fields=item.missing_fields) if value is not None else Demographics()
 
 
 def apply_item(encounter_id, demographics):

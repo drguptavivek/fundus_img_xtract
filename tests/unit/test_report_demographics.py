@@ -102,3 +102,41 @@ def test_backfill_database_updates_only_missing_fields_and_legacy_rows(db_sessio
     db_session.add(project);db_session.flush()
     e.project_id=project.id;db_session.flush()
     assert backfill.apply_item(e.id,Demographics(65,'male'))==()
+
+
+def test_missing_age_is_recovered_from_second_page_and_stops_when_clear(monkeypatch):
+    import fitz
+    from report_ocr import demographics
+    class Page:
+        def get_pixmap(self,**kwargs):
+            return SimpleNamespace(width=2,height=2,samples=b'\xff'*12)
+    class Doc:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def __len__(self):return 3
+        def __iter__(self):return iter((Page(),Page(),Page()))
+    monkeypatch.setattr(fitz,'open',lambda *a,**kw:Doc())
+    calls=[]
+    values=iter((Demographics(None,'female'),Demographics(70,'female')))
+    def extract(image):
+        calls.append(image)
+        return next(values)
+    monkeypatch.setattr(demographics,'extract_from_image',extract)
+    assert demographics.extract_pdf('report.pdf',required_fields=('patient_age_yrs',))==Demographics(70,'female')
+    assert len(calls)==2
+
+
+def test_cross_page_disagreement_is_omitted_without_review_flags():
+    from report_ocr.demographics import combine_readings
+    assert combine_readings([Demographics(70,None),Demographics(None,'female')])==Demographics(70,'female')
+    assert combine_readings([Demographics(70,'female'),Demographics(71,'female')])==Demographics(None,'female')
+
+
+def test_backfill_requests_the_missing_field_not_already_stored_sex(monkeypatch):
+    from report_ocr import backfill
+    captured=[]
+    monkeypatch.setattr(backfill,'read_source',lambda source:'report.pdf')
+    monkeypatch.setattr(backfill,'extract_pdf',lambda source,**kwargs:(captured.append(kwargs['required_fields']) or Demographics(70,'female')))
+    item=backfill.WorkItem(545,(backfill.Source('report.pdf'),),('patient_age_yrs',))
+    assert backfill.extract_item(item)==Demographics(70,'female')
+    assert captured==[('patient_age_yrs',)]

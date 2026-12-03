@@ -88,3 +88,5 @@ def test_laterality_filter_validation_and_page_control(legacy,auth_client_factor
     assert client.get('/api/remote-inference/legacy-zips/candidates?laterality=invalid').status_code==400
     page=client.get('/uploads/legacy-zips/wadhwani_inference?laterality=ambiguous')
     assert page.status_code==200 and b'Ambiguous OD/OS only' in page.data
+    assert b'Review ZIP OD/OS' in page.data
+    assert b'/uploads/legacy-zips/wadhwani_inference?laterality=ambiguous' in page.data

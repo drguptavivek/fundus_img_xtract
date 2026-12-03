@@ -129,9 +129,10 @@ def process_pdf_for_ocr(
     demographics = []
     ocr_result = find_report_pages_by_coords_with_grid(str(pdf_path), demographics_out=demographics)
     if demographics:
-        from report_ocr.demographics import fill_missing
-        fill_missing(patient_encounter, demographics[0])
-        result["patient_demographics"] = demographics[0].to_dict()
+        from report_ocr.demographics import combine_readings, fill_missing
+        combined = combine_readings(demographics)
+        fill_missing(patient_encounter, combined)
+        result["patient_demographics"] = combined.to_dict()
     if len(ocr_result) == 11:
         (
             pageNumberDiabeticReport,

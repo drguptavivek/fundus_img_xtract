@@ -186,7 +186,8 @@ No restart is needed for the CLI itself; it uses the existing legacy ZIP worker.
 
 ## Correct ambiguous OD/OS labels
 
-Choose **Eye labels → Ambiguous OD/OS only**, or open:
+Use **Upload → Review ZIP OD/OS**, choose **Eye labels → Ambiguous OD/OS only**
+on the legacy WAI page, or open:
 
 ```text
 /uploads/legacy-zips/wadhwani_inference?laterality=ambiguous

@@ -72,12 +72,14 @@ def find_report_pages_by_coords_with_grid(pdf_path, *, demographics_out=None):
         print(f"Generated grid image: {grid_image_filename}")
         # --- End of new code block ---
         """
-        if demographics_out is not None and not demographics_out:
-            from report_ocr.demographics import extract_from_image
+        if demographics_out is not None:
+            from report_ocr.demographics import combine_readings, extract_from_image
             try:
-                demographics = extract_from_image(image)
-                if demographics.age is not None or demographics.sex is not None:
-                    demographics_out.append(demographics)
+                known = combine_readings(demographics_out)
+                if known.age is None or known.sex is None:
+                    demographics = extract_from_image(image)
+                    if demographics.age is not None or demographics.sex is not None:
+                        demographics_out.append(demographics)
             except Exception:
                 # Optional demographics never break the established disease OCR.
                 pass

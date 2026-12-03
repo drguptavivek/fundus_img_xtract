@@ -100,16 +100,31 @@ def extract_from_image(image) -> Demographics:
     return Demographics(**agreed)
 
 
-def extract_pdf(source) -> Demographics:
-    """One available report page is sufficient. No full disease-result OCR rerun."""
+def combine_readings(readings) -> Demographics:
+    """Retain clear fields, omitting disagreements among pages actually read."""
+    values = {}
+    for field in ('age', 'sex'):
+        candidates = {getattr(reading, field) for reading in readings if getattr(reading, field) is not None}
+        values[field] = next(iter(candidates)) if len(candidates) == 1 else None
+    return Demographics(**values)
+
+
+def extract_pdf(source, *, required_fields=('patient_age_yrs', 'sex')) -> Demographics:
+    """Stop at sufficient clear fields; try a later page if needed, without guessing."""
     import fitz
     from PIL import Image
     with (fitz.open(stream=source,filetype='pdf') if isinstance(source,bytes) else fitz.open(source)) as doc:
         if not len(doc):
             return Demographics()
-        pix=doc[0].get_pixmap(dpi=300)
-        image=Image.frombytes('RGB', [pix.width,pix.height],pix.samples)
-        return extract_from_image(image)
+        readings=[]
+        for page in doc:
+            pix=page.get_pixmap(dpi=300)
+            image=Image.frombytes('RGB', [pix.width,pix.height],pix.samples)
+            readings.append(extract_from_image(image))
+            combined=combine_readings(readings)
+            if all(field in combined.to_dict() for field in required_fields):
+                return combined
+        return combine_readings(readings)
 
 
 def fill_missing(encounter, demographics: Demographics) -> tuple[str, ...]:

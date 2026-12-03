@@ -13,8 +13,9 @@ glaucoma age near y=783 and gender near y=906. The extractor reads that header
 band, reconstructs visual word order and checks independent OCR layout modes.
 It retries small label/value crops when needed. Unclear, conflicting,
 low-confidence or unsupported age units are omitted, not guessed. A clear field
-may be filled while the other remains empty. Only one available report page is
-needed per encounter.
+may be filled while the other remains empty. One clear report page is sufficient. If that page does not yield a still-missing
+field, the next page of the same PDF is tried (for example, glaucoma after DR).
+Existing age/sex values remain untouched; conflicting readings are omitted.
 
 Normal report OCR uses the same extractor. Its existing disease-result tuple and
 DR/AMD/glaucoma handling remain compatible. Extracted age/sex are applied only to
@@ -36,7 +37,8 @@ Then fill missing fields:
 docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache celery-ocr-worker uv run --no-sync scripts/backfill_legacy_zip_demographics.py --apply
 ```
 
-It processes one PDF per legacy unassigned ZIP encounter, one at a time, with
+It processes one PDF per legacy unassigned ZIP encounter, trying further pages
+only until missing fields are clear, one encounter at a time, with
 **no artificial gap between PDFs**. It prefers an available original PDF and can use
 a split DR/glaucoma page if needed. Local and existing S3-backed PDFs are supported.
 Encounters already containing age and sex are skipped before OCR. Encounters

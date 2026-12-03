@@ -13,7 +13,7 @@ Only encounters with a ZIP, `is_set_based=false`, `project_id=NULL` and
 OD/OS review. Send every `encounter_files` image; missing/known macula or disc focus
 never excludes an image. Unknown OD/OS, unsupported format or inconsistent
 parent/image lab/hospital lineage blocks the encounter with an explicit reason.
-No image is silently skipped. JPEG and PNG are supported.
+Missing optional image-level lab/hospital fields inherit the authorized parent encounter scope, matching grading-task lineage rules; populated conflicting fields still block submission. No image is silently skipped. JPEG and PNG are supported.
 
 DR/DME additionally requires an enabled integration, valid output mappings,
 patient identifier (1–30 characters), known age (0–120), known sex
@@ -160,7 +160,7 @@ Submit those encounters manually:
 docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache web uv run --no-sync scripts/run_legacy_zip_wai.py --user main_admin --workflow both --limit 50 --apply
 ```
 
-`--workflow` accepts `dr_dme`, `glaucoma`, or `both` (default). `--limit` counts
+`--workflow` accepts `dr_dme`, `glaucoma`, or `both` (default). The operator CLI selects only encounters with a known valid integer age (0–120) and normalized sex, for either model. `--limit` counts
 eligible **encounters**, not images; use 50/100/500 or omit for all eligible matches.
 `--start YYYY-MM-DD`, `--end YYYY-MM-DD` and `--lab-id ID` restrict capture dates/lab.
 The default `--status unfinished` includes pending/failed work and skips successful
@@ -171,7 +171,7 @@ eligible; if one already completed successfully, only the unfinished model runs.
 
 The script snapshots selected IDs first, then queues **one encounter job at a time**,
 waiting for completion before submitting the next. There is no artificial gap.
-It prints `Encounter N of total`, job state, each workflow/image result and running
+Skip reasons are grouped without individual image UUIDs. It prints `Encounter N of total`, job state, each workflow/image result and running
 completion/failure counts. A private 0600 logfile under `/tmp` inside the web
 container is printed at startup; `--log-file` chooses a new path. No image bytes,
 patient demographic values or signed URLs are logged.

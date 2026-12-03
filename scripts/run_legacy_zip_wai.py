@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import logging
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -73,6 +74,9 @@ def collect_plan(user_id,filters,workflows,status,limit,logger=None):
         if logger is not None:
             logger.info('Scanning candidate page=%s | matching encounters=%s | selected so far=%s',page,result.total,len(planned))
         for row in result.rows:
+            if isinstance(row.age, bool) or not isinstance(row.age, int) or not 0 <= row.age <= 120 or row.sex not in ('male', 'female', 'other'):
+                skipped['missing_or_invalid_age_sex']+=1
+                continue
             needed=[]
             for workflow in workflows:
                 details=row.workflows[workflow]
@@ -92,7 +96,7 @@ def collect_plan(user_id,filters,workflows,status,limit,logger=None):
             if any(not row.workflows[w]['eligible'] for w in needed):
                 skipped['ineligible']+=1
                 for workflow in needed:
-                    for issue in row.workflows[workflow]['issues']:
+                    for issue in {re.sub(r'^Image \S+ ', 'Image ', reason) for reason in row.workflows[workflow]['issues']}:
                         skipped[f'{workflow}: {issue}']+=1
                 continue
             planned.append(PlannedEncounter(row.id,row.uuid,row.image_count,tuple(needed)))

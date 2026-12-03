@@ -8,7 +8,7 @@ from scripts import run_legacy_zip_wai as script
 
 def row(eid,status='pending',eligible=True):
     detail=lambda: {'status':status,'eligible':eligible,'issues':[] if eligible else ['Missing age.']}
-    return SimpleNamespace(id=eid,uuid=f'encounter-{eid}',image_count=2,workflows={'dr_dme':detail(),'glaucoma':detail()})
+    return SimpleNamespace(id=eid,uuid=f'encounter-{eid}',image_count=2,age=55,sex='female',workflows={'dr_dme':detail(),'glaucoma':detail()})
 
 
 @pytest.fixture
@@ -110,3 +110,21 @@ def test_interruption_leaves_accepted_job_running(cli,monkeypatch):
     monkeypatch.setattr(script.service,'get_job',interrupt)
     assert script.main(['--user','main_admin','--apply','--log-file',str(path/'interrupt.log')])==130
     assert len(calls)==1
+
+
+@pytest.mark.parametrize('age,sex',[(None,'female'),(55,None),(True,'male'),(-1,'male'),(121,'female'),(55,'unknown')])
+def test_cli_requires_valid_age_sex_for_all_requested_models(monkeypatch,age,sex):
+    candidate=row(1)
+    candidate.age=age;candidate.sex=sex
+    monkeypatch.setattr(script.service,'list_candidates',lambda *a:SimpleNamespace(rows=(candidate,),page_size=25,total=1))
+    plan,skipped=script.collect_plan(42,script.service.Filters(),('glaucoma',),'unfinished',None)
+    assert not plan and skipped['missing_or_invalid_age_sex']==1
+
+
+def test_skip_summary_groups_image_reasons_without_uuids(monkeypatch):
+    candidate=row(1,eligible=False)
+    candidate.workflows['dr_dme']['issues']=['Image uuid-one needs an unambiguous OD/OS label.','Image uuid-two needs an unambiguous OD/OS label.']
+    monkeypatch.setattr(script.service,'list_candidates',lambda *a:SimpleNamespace(rows=(candidate,),page_size=25,total=1))
+    _,skipped=script.collect_plan(42,script.service.Filters(),('dr_dme',),'unfinished',None)
+    assert skipped['dr_dme: Image needs an unambiguous OD/OS label.']==1
+    assert 'uuid-one' not in str(skipped) and 'uuid-two' not in str(skipped)

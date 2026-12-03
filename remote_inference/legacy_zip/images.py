@@ -21,10 +21,14 @@ def select_images(encounter):
         issues.append("Verify the ZIP encounter and its OD/OS labels first.")
     if not encounter.zip_file_id or encounter.project_id is not None or encounter.is_set_based:
         issues.append("Only legacy ZIP encounters without a project are supported here.")
+    parent_hospital = encounter.lab_unit.hospital_id if encounter.lab_unit else None
     for image in sorted(encounter.encounter_files, key=lambda row: row.id):
-        if (image.project_id is not None or image.lab_unit_id != encounter.lab_unit_id
-                or not image.hospital_id or not encounter.lab_unit
-                or image.hospital_id != encounter.lab_unit.hospital_id):
+        # Historical ZIPs may omit denormalized child scope fields. The scoped
+        # parent is authoritative, as in tasks.lineage.valid_task_lineage.
+        # A populated but conflicting child field must still fail closed.
+        if (not encounter.lab_unit_id or not parent_hospital or image.project_id is not None
+                or image.lab_unit_id not in (None, encounter.lab_unit_id)
+                or image.hospital_id not in (None, parent_hospital)):
             issues.append(f"Image {image.uuid} has inconsistent lab/hospital lineage.")
         eye = normalize_eye(image.eye_side)
         if not eye:

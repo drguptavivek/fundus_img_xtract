@@ -140,3 +140,46 @@ Deploy through an operator-approved web restart (which runs Alembic) followed by
 There are no automatic provider calls on deployment. Start with one verified ZIP
 and inspect its result before submitting more. Provider `grading_failed` responses
 remain provider errors; local support cannot guarantee upstream model success.
+
+## Operator-run CLI
+
+The manual script uses the same scoped candidates and durable Celery jobs as the
+page. It does not run on a schedule or bypass verification, OD/OS, metadata or
+provider-limit checks. The named active account's lab/hospital permissions apply.
+Run from the repository directory; Celery general worker must be running.
+
+Preview 50 eligible encounters (no provider calls or job creation):
+
+```bash
+docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache web uv run --no-sync scripts/run_legacy_zip_wai.py --user main_admin --workflow both --limit 50
+```
+
+Submit those encounters manually:
+
+```bash
+docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache web uv run --no-sync scripts/run_legacy_zip_wai.py --user main_admin --workflow both --limit 50 --apply
+```
+
+`--workflow` accepts `dr_dme`, `glaucoma`, or `both` (default). `--limit` counts
+eligible **encounters**, not images; use 50/100/500 or omit for all eligible matches.
+`--start YYYY-MM-DD`, `--end YYYY-MM-DD` and `--lab-id ID` restrict capture dates/lab.
+The default `--status unfinished` includes pending/failed work and skips successful
+results; glaucoma partial encounters remain unfinished. `--status failed` selects
+explicit failed statuses; `--status all` includes successes for reuse, not forced
+regrading. Active encounters are skipped. If both models need work, both must be
+eligible; if one already completed successfully, only the unfinished model runs.
+
+The script snapshots selected IDs first, then queues **one encounter job at a time**,
+waiting for completion before submitting the next. There is no artificial gap.
+It prints `Encounter N of total`, job state, each workflow/image result and running
+completion/failure counts. A private 0600 logfile under `/tmp` inside the web
+container is printed at startup; `--log-file` chooses a new path. No image bytes,
+patient demographic values or signed URLs are logged.
+
+`--stop-on-error` stops after the first failed/partial job. Polling defaults to
+5 seconds (`--poll-seconds`); maximum wait is one hour per encounter
+(`--timeout-seconds`). Timeout or Ctrl+C stops further submission; an accepted job
+continues in Celery. Wait for it to finish before rerunning. Permissions and
+eligibility are rechecked by the normal service/worker. An unrelated already-active
+job for the named account causes the script to stop rather than misattribute it.
+No restart is needed for the CLI itself; it uses the existing legacy ZIP worker.

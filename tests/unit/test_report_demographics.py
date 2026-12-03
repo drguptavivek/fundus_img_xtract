@@ -44,7 +44,7 @@ def test_fill_preserves_existing_nested_metadata_and_adds_no_source_or_flags():
     assert empty.metadata_json=={'patient_age_yrs':70,'sex':'female'}
 
 
-def test_backfill_is_manual_sequential_has_gap_and_logs_each_pdf(tmp_path,monkeypatch,capsys):
+def test_backfill_is_manual_sequential_without_gap_and_logs_each_pdf(tmp_path,monkeypatch,capsys):
     from scripts import backfill_legacy_zip_demographics as script
     from report_ocr.backfill import Inventory,WorkItem
     monkeypatch.setattr(script,'worklist',lambda limit:Inventory(tuple(WorkItem(n,()) for n in (1,2,3)),2))
@@ -55,7 +55,7 @@ def test_backfill_is_manual_sequential_has_gap_and_logs_each_pdf(tmp_path,monkey
     monkeypatch.setattr(script.time,'sleep',lambda seconds:gaps.append(seconds))
     log=tmp_path/'apply.log'
     assert script.main(['--apply','--log-file',str(log)])==0
-    assert gaps==[1,1] and calls==[1,3]
+    assert gaps==[] and calls==[1,3]
     output=capsys.readouterr().out
     for n in (1,2,3):assert f'PDF {n} of 3' in output
     assert 'SUCCESS' in output and 'SKIPPED' in output and 'updated=2' in output

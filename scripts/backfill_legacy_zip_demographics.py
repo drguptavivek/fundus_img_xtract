@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual-only age/sex OCR fill, one PDF at a time with a one-second gap."""
+"""Manual-only age/sex OCR fill, one PDF at a time without an artificial gap."""
 from __future__ import annotations
 
 import argparse
@@ -36,14 +36,12 @@ def main(argv=None):
             line=f'{datetime.now(timezone.utc).isoformat()} {message}'
             print(line,flush=True)
             logfile.write(line+'\n');logfile.flush()
-        log(f'Mode={"APPLY" if args.apply else "PREVIEW"}; gap=1 second; log={path}')
+        log(f'Mode={"APPLY" if args.apply else "PREVIEW"}; gap=none; log={path}')
         inventory=worklist(args.limit)
         total=len(inventory.items)
         log(f'PDFs={total}; encounters without available PDF={inventory.without_pdf}; existing values preserved.')
         try:
             for index,item in enumerate(inventory.items,1):
-                if index>1:
-                    time.sleep(1)
                 counts['processed']+=1
                 fields=()
                 try:

@@ -36,8 +36,8 @@ Then fill missing fields:
 docker compose exec -u $(id -u):$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache celery-ocr-worker uv run --no-sync scripts/backfill_legacy_zip_demographics.py --apply
 ```
 
-It processes one PDF per legacy unassigned ZIP encounter, one at a time, with a
-**one-second gap between PDFs**. It prefers an available original PDF and can use
+It processes one PDF per legacy unassigned ZIP encounter, one at a time, with
+**no artificial gap between PDFs**. It prefers an available original PDF and can use
 a split DR/glaucoma page if needed. Local and existing S3-backed PDFs are supported.
 Encounters already containing age and sex are skipped before OCR. Encounters
 without an available PDF are counted in the initial summary.

@@ -7,7 +7,7 @@ import json
 import logging
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload, aliased
 
 from auth.utils import utcnow
@@ -40,6 +40,7 @@ class Filters:
     page: int = 1
     workflow: str = "dr_dme"
     status: str = "all"
+    laterality: str = "all"
 
     @classmethod
     def parse(cls, args):
@@ -52,9 +53,10 @@ class Filters:
                 raise ValueError()
             workflow = args.get('workflow', 'dr_dme')
             status = args.get('status', 'all')
-            if workflow not in WORKFLOWS or status not in ('all', 'pending', 'failed', 'success'):
+            laterality = args.get('laterality', 'all')
+            if workflow not in WORKFLOWS or status not in ('all', 'pending', 'failed', 'success') or laterality not in ('all', 'ambiguous'):
                 raise ValueError()
-            return cls(start, end, lab, page, workflow, status)
+            return cls(start, end, lab, page, workflow, status, laterality)
         except (ValueError, TypeError):
             raise LegacyError('Invalid capture-date range, lab or page.') from None
 
@@ -102,6 +104,7 @@ class Candidate:
     age: int | None
     sex: str | None
     workflows: dict
+    ambiguous_image_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,7 @@ def status_clause(models, workflow, status):
 
 
 def list_candidates(user_id, filters):
+    from remote_inference.dr_dme_service import normalize_eye
     with transaction_scope() as db:
         user = actor(db, user_id)
         models = integrations(db)
@@ -211,6 +215,12 @@ def list_candidates(user_id, filters):
             query = query.filter(PatientEncounters.capture_date_dt <= filters.end)
         if filters.lab_id:
             query = query.filter(PatientEncounters.lab_unit_id == filters.lab_id)
+        if filters.laterality == 'ambiguous':
+            normalized_eye = func.lower(func.replace(func.trim(func.coalesce(EncounterFile.eye_side, '')), '_', ' '))
+            query = query.filter(select(EncounterFile.id).where(
+                EncounterFile.patient_encounter_id == PatientEncounters.id,
+                normalized_eye.notin_(('od', 'r', 'right', 'right eye', 'os', 'l', 'left', 'left eye')),
+            ).correlate(PatientEncounters).exists())
         total = query.count()
         encounters = query.options(selectinload(PatientEncounters.encounter_files), selectinload(PatientEncounters.lab_unit)).order_by(PatientEncounters.capture_date_dt, PatientEncounters.id).offset((filters.page-1)*25).limit(25).all()
         ids = [e.id for e in encounters]
@@ -232,7 +242,7 @@ def list_candidates(user_id, filters):
             rows.append(Candidate(e.id, e.uuid, e.capture_date_dt.isoformat() if e.capture_date_dt else None, e.lab_unit.name, len(e.encounter_files), {eye: sum(i.eye == eye for i in images) for eye in ('right','left')}, dr.age, dr.sex, {
                 'dr_dme': {'eligible': not blockers['dr_dme'], 'issues': blockers['dr_dme'], 'status': dr_status, 'error': run.error_message if run else None, 'report_id': run.report_id if run else None, 'results': [{'image_id': image.encounter_file_id, 'eye': image.submitted_eye, 'quality': image.quality_state, 'grades': {target.output_target.target_key: target.mapped_grade for target in image.target_results}} for image in run.image_results] if run else []},
                 'glaucoma': {'eligible': not blockers['glaucoma'], 'issues': blockers['glaucoma'], 'status': gl_status, 'graded_images': complete},
-            }))
+            }, ambiguous_image_count=sum(normalize_eye(image.eye_side) is None for image in e.encounter_files)))
         return CandidatePage(tuple(rows), filters.page, total, labs=labs)
 
 

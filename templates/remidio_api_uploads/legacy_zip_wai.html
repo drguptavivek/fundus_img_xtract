@@ -11,8 +11,10 @@
     <div class="col-sm-3"><button type="button" class="btn btn-outline-primary" id="legacy-load">Load encounters</button></div>
     <div class="col-sm-3"><label class="form-label" for="legacy-lab">Lab</label><select class="form-select" id="legacy-lab"><option value="">All permitted labs</option></select></div>
     <div class="col-sm-3"><label class="form-label" for="legacy-status">Inference status</label><select class="form-select" id="legacy-status"><option value="all">All</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="success">Complete</option></select></div>
+    <div class="col-sm-3"><label class="form-label" for="legacy-laterality">Eye labels</label><select class="form-select" id="legacy-laterality"><option value="all">All encounters</option><option value="ambiguous">Ambiguous OD/OS only</option></select></div>
     <div class="col-sm-6 small text-muted">Status filtering uses the selected model; when both are selected it uses DR/DME status. Existing successful results are reused.</div>
   </div>
+  <p class="small text-muted">Use “Set OD/OS” to open an encounter in a new tab. Select the image, choose OD (Right) or OS (Left), then refresh this list after saving. Disc/macula focus is not required for WAI.</p>
   <div id="legacy-message" class="alert d-none" role="status"></div>
   <div class="d-flex gap-2 align-items-center mb-2"><button type="button" class="btn btn-primary" id="legacy-run">Run selected encounters</button><span id="legacy-total" class="text-muted"></span></div>
   <div class="table-responsive"><table class="table align-middle"><thead><tr><th><input type="checkbox" id="legacy-all" class="form-check-input" aria-label="Select eligible encounters on this page"></th><th>Encounter / capture date</th><th>Lab / images</th><th>Patient metadata for DR/DME</th><th>Eligibility and results</th></tr></thead><tbody id="legacy-rows"></tbody></table></div>

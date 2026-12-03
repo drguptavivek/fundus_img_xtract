@@ -13,7 +13,7 @@ Workflow and field validation remain in the route/service layer.
 from __future__ import annotations
 
 from authz.context import access_context
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm.attributes import set_committed_value
 
 from authz.rows import RecordColumns, role_scoped_rows
@@ -62,13 +62,17 @@ def classical_verification_files(db, query, user):
     )
     return scoped.filter(
         EncounterFile.project_id.is_(None),
-        EncounterFile.lab_unit_id.is_not(None),
-        EncounterFile.hospital_id.is_not(None),
-        EncounterFile.lab_unit_id == PatientEncounters.lab_unit_id,
+        or_(
+            EncounterFile.lab_unit_id == PatientEncounters.lab_unit_id,
+            and_(PatientEncounters.zip_file_id.is_not(None), PatientEncounters.is_set_based.is_(False), EncounterFile.lab_unit_id.is_(None)),
+        ),
         exists(
             select(LabUnit.id).where(
-                LabUnit.id == EncounterFile.lab_unit_id,
-                LabUnit.hospital_id == EncounterFile.hospital_id,
+                LabUnit.id == PatientEncounters.lab_unit_id,
+                or_(
+                    LabUnit.hospital_id == EncounterFile.hospital_id,
+                    and_(PatientEncounters.zip_file_id.is_not(None), PatientEncounters.is_set_based.is_(False), EncounterFile.hospital_id.is_(None)),
+                ),
                 LabUnit.hospital_id.is_not(None),
             )
         ),
@@ -83,12 +87,13 @@ def consistent_verification_files(encounter):
     parent_hospital_id = getattr(lab_unit, "hospital_id", None)
     if not parent_lab_id or not parent_hospital_id:
         return []
+    legacy_zip = bool(encounter.zip_file_id and not encounter.is_set_based)
     files = [
         file
         for file in (getattr(encounter, "encounter_files", None) or [])
         if file.project_id is None
-        and file.lab_unit_id == parent_lab_id
-        and file.hospital_id == parent_hospital_id
+        and (file.lab_unit_id == parent_lab_id or (legacy_zip and file.lab_unit_id is None))
+        and (file.hospital_id == parent_hospital_id or (legacy_zip and file.hospital_id is None))
     ]
     # Keep templates on the same vetted collection without marking malformed
     # rows as deleted by SQLAlchemy's delete-orphan relationship machinery.

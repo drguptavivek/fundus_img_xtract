@@ -183,3 +183,33 @@ continues in Celery. Wait for it to finish before rerunning. Permissions and
 eligibility are rechecked by the normal service/worker. An unrelated already-active
 job for the named account causes the script to stop rather than misattribute it.
 No restart is needed for the CLI itself; it uses the existing legacy ZIP worker.
+
+## Correct ambiguous OD/OS labels
+
+Choose **Eye labels → Ambiguous OD/OS only**, or open:
+
+```text
+/uploads/legacy-zips/wadhwani_inference?laterality=ambiguous
+```
+
+The existing candidate API accepts `laterality=all` (default) or
+`laterality=ambiguous`, combined with capture-date/lab/model-status filters. Invalid
+values return 400. The ambiguous filter selects verified ZIP encounters with at
+least one missing, `cannot_tell`, or otherwise unrecognized eye label. Candidate
+rows include `ambiguous_image_count` and the existing `verify_url`. Recognized
+OD/OS aliases are normalized consistently with inference selection. Pagination
+and totals are computed server-side within the caller's existing scope.
+
+Click **Set OD/OS (N)** to open that encounter's existing verification page in a
+new tab. Select an image and choose **OD (Right)** or **OS (Left)**. The existing
+verification form saves the label with its normal session/CSRF protection.
+Refresh the WAI list after saving; an encounter leaves the ambiguous queue when
+all its image eye labels are clear. Existing age/sex, centering and encounter
+verification status are unchanged by eye-only edits. No inference is triggered.
+
+The legacy verifier now accepts missing optional child lab/hospital fields for
+ZIP encounters under an authorized, complete classical parent, matching WAI and
+grading-task lineage. Populated conflicting child scope, project-owned children,
+out-of-scope parents and incomplete parent lineage remain rejected. Non-ZIP
+verification retains its complete child-lineage requirement. This makes the old
+NULL-hospital ZIP images visible/editable without changing any stored scope IDs.

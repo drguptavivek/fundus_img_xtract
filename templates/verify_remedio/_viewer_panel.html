@@ -15,9 +15,9 @@
           <input type="hidden" name="ef_id" value="{{ image.id }}">
           {% set sel = (image.eye_side or '') %}
           <button name="side" value="right" type="submit"
-            class="btn btn-sm flex-fill {% if sel=='right' %}btn-primary{% else %}btn-outline-primary{% endif %}">Right</button>
+            class="btn btn-sm flex-fill {% if sel=='right' %}btn-primary{% else %}btn-outline-primary{% endif %}">OD (Right)</button>
           <button name="side" value="left" type="submit"
-            class="btn btn-sm flex-fill {% if sel=='left' %}btn-primary{% else %}btn-outline-primary{% endif %}">Left</button>
+            class="btn btn-sm flex-fill {% if sel=='left' %}btn-primary{% else %}btn-outline-primary{% endif %}">OS (Left)</button>
           <button name="side" value="cannot_tell" type="submit"
             class="btn btn-sm flex-fill {% if sel=='cannot_tell' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Cannot
             tell</button>

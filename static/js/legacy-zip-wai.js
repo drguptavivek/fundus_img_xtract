@@ -4,6 +4,8 @@
   if (!root) return;
   const el = id => document.getElementById(`legacy-${id}`);
   let page = 1, total = 0, rows = [], busy = false, timer;
+  const initial = new URLSearchParams(window.location.search);
+  if (initial.get('laterality') === 'ambiguous') el('laterality').value = 'ambiguous';
   const selectedWorkflows = () => el('workflow').value === 'both' ? ['dr_dme', 'glaucoma'] : [el('workflow').value];
   const message = (text, error = false) => { el('message').textContent = text; el('message').className = `alert alert-${error ? 'danger' : 'info'}`; };
   const api = async (url, options = {}) => {
@@ -25,7 +27,8 @@
       const link = document.createElement('a'); link.href = `/verify_remedio/edit/${row.id}`; link.textContent = row.uuid;
       link.href = row.verify_url || link.href;
       cells[1].append(link, document.createElement('br'), row.capture_date || 'Unknown date');
-      cells[2].textContent = `${row.lab}: ${row.image_count} images (${row.eyes.right} OD / ${row.eyes.left} OS)`;
+      cells[2].textContent = `${row.lab}: ${row.image_count} images (${row.eyes.right} OD / ${row.eyes.left} OS${row.ambiguous_image_count ? ' / ' + row.ambiguous_image_count + ' unclear' : ''})`;
+      const review = document.createElement('a'); review.href = row.verify_url; review.target = '_blank'; review.rel = 'noopener'; review.className = 'btn btn-sm btn-outline-primary mt-2'; review.textContent = row.ambiguous_image_count ? `Set OD/OS (${row.ambiguous_image_count})` : 'Open verification'; cells[1].append(document.createElement('br'), review);
       const age = document.createElement('input'); age.type = 'number'; age.min = 0; age.max = 120; age.value = row.age ?? ''; age.className = 'form-control form-control-sm mb-1'; age.placeholder = 'Age at encounter'; age.setAttribute('aria-label', `Age at encounter ${row.uuid}`);
       const sex = document.createElement('select'); sex.className = 'form-select form-select-sm mb-1'; sex.setAttribute('aria-label', `Sex for ${row.uuid}`);
       for (const value of ['', 'male', 'female', 'other']) { const option = document.createElement('option'); option.value = value; option.textContent = value || 'Select sex'; sex.append(option); } sex.value = row.sex || '';
@@ -40,7 +43,7 @@
     el('prev').disabled = page === 1; el('next').disabled = page * 25 >= total;
   }
   async function load() {
-    const query = new URLSearchParams({page, workflow: selectedWorkflows()[0], status: el('status').value});
+    const query = new URLSearchParams({page, workflow: selectedWorkflows()[0], status: el('status').value, laterality: el('laterality').value});
     if (el('lab').value) query.set('lab_id', el('lab').value);
     if (el('start').value) query.set('start', el('start').value);
     if (el('end').value) query.set('end', el('end').value);
@@ -60,6 +63,7 @@
   }
   el('load').addEventListener('click', () => { page = 1; load(); });
   el('workflow').addEventListener('change', () => {page = 1; load();});
+  el('laterality').addEventListener('change', () => { const url = new URL(window.location.href); url.searchParams.set('laterality', el('laterality').value); window.history.replaceState({}, '', url); page = 1; load(); });
   el('prev').addEventListener('click', () => { if (page > 1) {page--; load();} });
   el('next').addEventListener('click', () => {page++; load();});
   el('all').addEventListener('change', () => root.querySelectorAll('.legacy-choice:not(:disabled)').forEach(check => {check.checked = el('all').checked;}));

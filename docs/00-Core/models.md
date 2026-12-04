@@ -155,6 +155,8 @@ These models track the raw data as it is uploaded and processed.
 
 ### 9. Job Management
 
+- **`ArchivedJob`** (`archived_jobs`): internal immutable history snapshots of old terminal jobs and their items, with original IDs/token and archive time. No archive UI. See [retention and scheduling](../10-DEVELOP/job-history-archival.md).
+
 - **`Job`**: Background processing jobs for batch operations.
   - **Key Fields**: `id`, `token` (unique), `status`, `error`, `rejected_summary`, `excel_filename`, `upload_type`, `created_at`, `updated_at`, `uploader_user_id`, `uploader_username`, `uploader_ip`, `lab_unit_id`
   - **Status Values**: 'queued', 'processing', 'completed', 'error'

@@ -143,6 +143,10 @@ def make_celery_app() -> Celery:
             "task": "celery_tasks.tasks.maintenance_tasks.cleanup_abandoned_dr_dme_batches_task",
             "schedule": 300.0,
         }
+        beat_schedule["archive-old-job-history-weekly"] = {
+            "task": "celery_tasks.tasks.maintenance_tasks.archive_old_job_history_task",
+            "schedule": crontab(minute=15, hour=3, day_of_week="sun"),
+        }
 
         beat_schedule["grading-workbench-expire-leases"] = {
             "task": "celery_tasks.tasks.maintenance_tasks.expire_grading_workbench_sessions_task",

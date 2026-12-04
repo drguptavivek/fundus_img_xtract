@@ -3195,3 +3195,4 @@ from data_authorization.models import ProjectRoleGrant  # noqa: E402,F401
 from project_configuration.models import ProjectLabUnit  # noqa: E402,F401
 
 from project_sync.models import ProjectSyncGrant  # noqa: E402,F401
+from job_history.models import ArchivedJob  # noqa: E402,F401

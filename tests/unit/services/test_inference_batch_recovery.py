@@ -45,3 +45,19 @@ def test_inspection_fails_closed():
     app = SimpleNamespace(control=SimpleNamespace(inspect=lambda **kwargs: inspector))
     with pytest.raises(ValueError, match="Incomplete"):
         worker_snapshot(app)
+
+
+@pytest.mark.parametrize("kind", ["wadhwani_glaucoma_inference", "project_export"])
+def test_explicit_queued_cleanup_requires_empty_worker_and_broker_snapshot(db_session, kind):
+    old = utcnow() - timedelta(hours=1)
+    job = Job(token=uuid4().hex, upload_type=kind, status="queued", created_at=old, updated_at=old)
+    db_session.add(job)
+    db_session.flush()
+    item = JobItem(job_id=job.id, filename="pending", state="queued")
+    db_session.add(item)
+    db_session.flush()
+    assert not cleanup_abandoned_batches(db_session, "", token=job.token, apply=True)[0]["can_close"]
+    assert not cleanup_abandoned_batches(db_session, job.token, token=job.token, include_queued=True, apply=True)[0]["can_close"]
+    assert job.status == "queued"
+    result = cleanup_abandoned_batches(db_session, "", token=job.token, include_queued=True, apply=True)
+    assert result[0]["closed_items"] == 1 and item.state == "error" and job.status == "error"

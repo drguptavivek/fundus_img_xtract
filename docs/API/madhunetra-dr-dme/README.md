@@ -112,3 +112,5 @@ docker compose exec -T celery-general-worker uv run python - --token 0e9005a1736
 ```
 
 The script scans stale queued/processing database jobs of all types but closes only the explicitly selected DR/DME job after the same worker-ownership checks. It never revokes an active task or deletes clinical results. No new API endpoint is introduced. Activation requires coordinated web, general-worker and Beat restarts after active inference work has finished; no migration is needed.
+
+For specifically reviewed queued glaucoma/export jobs, the operator script accepts repeated `--token` arguments plus `--include-queued`. This mode additionally reads Redis priority queues and unacknowledged delivery messages without consuming them, then repeats worker inspection to cover delivery transitions. Any matching token prevents closure. Without `--include-queued`, queued-only jobs remain protected. Applying still requires explicit tokens and supports only DR/DME batches, `wadhwani_glaucoma_inference`, and `project_export`; background cleanup remains DR/DME-only.

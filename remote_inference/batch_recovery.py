@@ -22,12 +22,15 @@ def is_stale(job, items, *, now=None):
     return bool(progress and max(progress) <= (now or utcnow()) - STALE_AFTER)
 
 
-def close_abandoned_batch(db, token, *, now=None):
+def close_abandoned_batch(db, token, *, now=None, include_queued=False):
     """Caller must first confirm Celery does not own this token; never alters runs/grades."""
     now = now or utcnow()
     job = db.scalar(select(Job).where(Job.token == token).with_for_update().execution_options(populate_existing=True))
-    if job is None or job.upload_type != DR_DME_JOB_TYPE:
-        raise ValueError("DR/DME batch not found.")
+    allowed_types = {DR_DME_JOB_TYPE}
+    if include_queued:
+        allowed_types.update({"wadhwani_glaucoma_inference", "project_export"})
+    if job is None or job.upload_type not in allowed_types:
+        raise ValueError("Supported inference/export batch not found.")
     items = db.scalars(select(JobItem).where(JobItem.job_id == job.id).with_for_update().execution_options(populate_existing=True)).all()
     if not is_stale(job, items, now=now):
         raise ValueError("Batch is terminal or has made progress within the last 15 minutes.")
@@ -36,7 +39,7 @@ def close_abandoned_batch(db, token, *, now=None):
         if item.state in ACTIVE:
             item.state = "error"
             item.finished_at = now
-            item.detail = json.dumps({"message": "Operator closed an interrupted batch; any remote submission outcome must be reconciled before retry.", "error_code": "worker_interrupted"})
+            item.detail = json.dumps({"message": "Operator closed an abandoned job; any remote submission outcome must be reconciled before retry.", "error_code": "worker_interrupted"})
             changed += 1
     job.status = "partial" if any(item.state == "ok" for item in items) else "error"
     job.error = f"Operator closed interrupted batch: {changed} unfinished item(s). Completed results preserved."
@@ -56,7 +59,7 @@ def worker_snapshot(app, *, required_node=None):
     return json.dumps(snapshots, default=str)
 
 
-def cleanup_abandoned_batches(db, snapshot, *, now=None, token=None, apply=False):
+def cleanup_abandoned_batches(db, snapshot, *, now=None, token=None, apply=False, include_queued=False):
     """Inspect stale candidates; close only DR/DME jobs with no Celery owner."""
     now = now or utcnow()
     query = select(Job).options(selectinload(Job.items)).where(Job.status.in_(ACTIVE), Job.updated_at <= now - STALE_AFTER)
@@ -69,16 +72,46 @@ def cleanup_abandoned_batches(db, snapshot, *, now=None, token=None, apply=False
         owned = job.token in snapshot
         # Queued-only jobs can still be in the broker; leave those alone.
         eligible = job.upload_type == DR_DME_JOB_TYPE and job.status == "processing" and not owned
+        if include_queued and token and not owned:
+            eligible = job.upload_type in {DR_DME_JOB_TYPE, "wadhwani_glaucoma_inference", "project_export"}
         rows.append({"token": job.token, "type": job.upload_type, "status": job.status,
                      "celery_owned": owned, "can_close": eligible,
                      "completed": sum(item.state == "ok" for item in job.items),
                      "unfinished": sum(item.state in ACTIVE for item in job.items)})
         if apply and eligible:
             try:
-                rows[-1]["closed_items"] = close_abandoned_batch(db, job.token, now=now)
+                rows[-1]["closed_items"] = close_abandoned_batch(db, job.token, now=now, include_queued=include_queued)
             except ValueError:
                 rows[-1]["skipped"] = "Progress changed; left untouched."
     return rows
+
+
+def broker_snapshot(app):
+    """Read queued and unacknowledged Redis messages without consuming any."""
+    import base64
+    from utils.celery_queue_config import CELERY_TASK_ROUTES, CELERY_TASK_DEFAULT_QUEUE
+
+    messages = []
+    with app.connection_for_read() as connection:
+        if connection.transport.driver_type != "redis":
+            raise ValueError("Queued-job cleanup requires Redis broker inspection.")
+        channel = connection.default_channel
+        queues = {"celery", CELERY_TASK_DEFAULT_QUEUE, *(route["queue"] for route in CELERY_TASK_ROUTES.values())}
+        for queue in queues:
+            for priority in channel.priority_steps:
+                messages.extend(channel.client.lrange(channel._q_for_pri(queue, priority), 0, -1))
+        messages.extend(channel.client.hvals(channel.qos.unacked_key))
+    decoded = []
+    for message in messages:
+        raw = message.decode() if isinstance(message, bytes) else message
+        decoded.append(raw)
+        payload = json.loads(raw)
+        if isinstance(payload, list):  # Redis unacknowledged envelope
+            payload = payload[0]
+        body = payload.get("body") if isinstance(payload, dict) else None
+        if body and payload.get("properties", {}).get("body_encoding") == "base64":
+            decoded.append(base64.b64decode(body, validate=True).decode())
+    return "\n".join(decoded)
 
 
 def claim_batch(db, token):

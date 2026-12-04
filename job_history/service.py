@@ -7,6 +7,7 @@ from sqlalchemy import delete, exists, func, select
 from auth.utils import utcnow
 from models import DatasetExport, Job, JobItem
 from .models import ArchivedJob
+from db_transaction_manager import transaction_scope
 
 RETENTION_DAYS = 30
 TERMINAL_JOBS = {"done", "completed", "success", "partial", "partial_error", "error", "failed", "cancelled", "canceled"}
@@ -19,6 +20,20 @@ ARCHIVABLE_ITEMS = {"queued", "ok", "done", "completed", "success", "error", "fa
 class ArchiveResult:
     jobs: int
     items: int
+
+
+def drain_old_jobs(*, progress=None) -> ArchiveResult:
+    """Drain all currently available history, committing every 200 jobs."""
+    now = utcnow()
+    total = ArchiveResult(0, 0)
+    while True:
+        with transaction_scope() as db:
+            result = archive_old_jobs(db, now=now, limit=200)
+        total = ArchiveResult(total.jobs + result.jobs, total.items + result.items)
+        if result.jobs == 0:
+            return total
+        if progress:
+            progress(total)
 
 
 def archive_old_jobs(db, *, now: datetime | None = None, limit: int = 200) -> ArchiveResult:

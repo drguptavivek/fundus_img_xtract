@@ -27,19 +27,14 @@ _LOGGER = logging.getLogger("maintenance")
 
 @celery_app.task(name="celery_tasks.tasks.maintenance_tasks.archive_old_job_history_task", acks_late=True)
 def archive_old_job_history_task():
-    from job_history.service import archive_old_jobs
+    from job_history.service import drain_old_jobs
 
-    total_jobs = total_items = 0
-    # Separate bounded transactions keep live locks short while draining history.
-    for _ in range(20):
-        with transaction_scope() as db:
-            result = archive_old_jobs(db, limit=200)
-        total_jobs += result.jobs
-        total_items += result.items
-        if result.jobs < 200:
-            break
-    _LOGGER.info("Archived old job history jobs=%s items=%s", total_jobs, total_items)
-    return {"archived_jobs": total_jobs, "archived_items": total_items}
+    def progress(total):
+        if total.jobs % 2000 == 0:
+            _LOGGER.info("Job archive progress jobs=%s items=%s", total.jobs, total.items)
+    total = drain_old_jobs(progress=progress)
+    _LOGGER.info("Archived old job history jobs=%s items=%s", total.jobs, total.items)
+    return {"archived_jobs": total.jobs, "archived_items": total.items}
 
 
 @celery_app.task(name="celery_tasks.tasks.maintenance_tasks.cleanup_abandoned_dr_dme_batches_task", acks_late=True)

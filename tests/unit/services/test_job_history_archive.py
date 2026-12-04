@@ -91,3 +91,20 @@ def test_migration_downgrade_restores_archived_history(db_session):
         assert db_session.scalar(select(JobItem.detail).where(JobItem.id == item_id)) == '{"result":"preserve"}'
         migration.upgrade()
         migration.upgrade()  # Idempotent create/index checks.
+
+
+def test_drain_continues_past_four_thousand_jobs(monkeypatch):
+    from contextlib import contextmanager
+    from job_history import service
+    commits = []
+    @contextmanager
+    def transaction():
+        yield None
+        commits.append(True)
+    batches = iter([service.ArchiveResult(200, 300)] * 21 + [service.ArchiveResult(0, 0)])
+    monkeypatch.setattr(service, "transaction_scope", transaction)
+    monkeypatch.setattr(service, "archive_old_jobs", lambda db, **kwargs: next(batches))
+    progress = []
+    result = service.drain_old_jobs(progress=progress.append)
+    assert result == service.ArchiveResult(4200, 6300)
+    assert len(commits) == 22 and progress[-1] == result

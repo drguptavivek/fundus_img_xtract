@@ -266,6 +266,14 @@ def test_worker_recovers_missing_positive_disease_from_report(
         metadata_json={"ocr": reports, "warning": "Images insufficient for accurate DR screening"},
     ))
     user = manager(db_session, encounter_set_data, "verification_report_" + code)
+    from verify_encounter_set.routes import _encounter_set_verification_profile
+    from services.encounter_referral_suggestion import effective_referral_positive_diseases
+
+    expected = {disease.name, "Glaucoma"} if code == "glaucoma" else {disease.name}
+    profile = _encounter_set_verification_profile(db_session, encounter)
+    assert {option["name"] for option in profile["positive_disease_options"] if option["selected"]} == expected
+    assert set(effective_referral_positive_diseases(db_session, encounter)) == expected
+    assert encounter.referral_positive_diseases_json == []  # Reading the workspace does not save decisions.
     job = jobs.create_job(selection(encounter_set_data), user_id=user.id)
     db_session.flush()
     jobs.process_job(job.token)

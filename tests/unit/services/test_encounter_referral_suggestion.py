@@ -197,3 +197,19 @@ def test_update_filters_ocr_positive_diseases_to_project_options(db_session):
 
     assert suggestion == REFERRAL_SUGGESTION_YES
     assert encounter.referral_positive_diseases_json == ["OCR Referral DR"]
+
+
+def test_effective_positive_diseases_preserves_saved_and_negative_decisions():
+    from services.encounter_referral_suggestion import effective_referral_positive_diseases
+
+    # No query is needed for an explicit choice or a non-positive/final decision.
+    encounter = PatientEncounters(referral_suggestion="yes", referral_positive_diseases_json=["AMD"])
+    assert effective_referral_positive_diseases(None, encounter) == ["AMD"]
+    encounter.referral_positive_diseases_json = []
+    for status in ("verified", "excluded"):
+        encounter.encounter_verified_status = status
+        assert effective_referral_positive_diseases(None, encounter) == []
+    encounter.encounter_verified_status = None
+    for suggestion in ("no", "missing"):
+        encounter.referral_suggestion = suggestion
+        assert effective_referral_positive_diseases(None, encounter) == []

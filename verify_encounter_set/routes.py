@@ -13,6 +13,7 @@ from encounter_sets.permissions import (
     apply_classical_or_project_permission_scope,
 )
 from services.encounter_referral_suggestion import (
+    effective_referral_positive_diseases,
     normalize_referral_positive_diseases,
     normalize_referral_suggestion,
     update_encounter_referral_suggestion_from_attachments,
@@ -754,7 +755,7 @@ def _encounter_set_verification_profile(db, encounter: PatientEncounters) -> dic
     selected_positive_diseases, _invalid_values = canonicalize_project_positive_diseases(
         db,
         project_id=encounter.project_id,
-        values=list(encounter.referral_positive_diseases_json or []),
+        values=effective_referral_positive_diseases(db, encounter),
     )
     return {
         "encounter_set_type": encounter_set_type,

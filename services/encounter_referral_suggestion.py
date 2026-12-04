@@ -77,6 +77,19 @@ def derive_referral_positive_diseases_from_attachment_metadata(metadata_items: I
     return positive
 
 
+def effective_referral_positive_diseases(db: Session, encounter: PatientEncounters) -> list[str]:
+    """Preview report-derived choices without changing saved or verified decisions."""
+    saved = list(encounter.referral_positive_diseases_json or [])
+    if saved or encounter.referral_suggestion != REFERRAL_SUGGESTION_YES or encounter.encounter_verified_status in {"verified", "excluded"}:
+        return saved
+    attachments = db.query(EncounterSetAttachment.metadata_json).filter_by(patient_encounter_id=encounter.id).all()
+    inferred = derive_referral_positive_diseases_from_attachment_metadata(metadata for (metadata,) in attachments)
+    from services.project_referral_diseases import canonicalize_project_positive_diseases
+
+    supported, _unsupported = canonicalize_project_positive_diseases(db, project_id=encounter.project_id, values=inferred)
+    return list(supported)
+
+
 def update_encounter_referral_suggestion_from_attachments(
     db: Session,
     encounter_id: int,

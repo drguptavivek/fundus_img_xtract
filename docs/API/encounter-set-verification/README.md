@@ -85,6 +85,8 @@ Bulk verification does **not** run or enqueue WAI inference. Use the separate WA
 
 For a referral-positive encounter with an empty positive-disease list, verification derives DR, AMD, and glaucoma positives from parsed Remidio attachment reports and maps them to the project's grading/referral disease options. Existing disease selections are preserved. Negative findings for another disease do not cancel a positive report, and an image-quality warning does not erase an explicit positive result. If no supported disease can be derived, the existing validation error still requires manual attention.
 
+The browser's encounter detail DTO and the Verify workspace preview these same report-derived Positive Diseases for pending referral-positive encounters with no saved selections. Viewing does not write to the database; save or successful finalization persists the choices. Existing selections, negative referral decisions, and verified/excluded records are preserved.
+
 Missing Referral Yes/No is first derived from stored attachment findings. If still missing, verification returns 409 and rolls back that encounter. Run the project's pending report OCR action, wait for completion, then retry; when reports cannot supply a result, set Referral explicitly on the Verify page.
 
 ## Errors

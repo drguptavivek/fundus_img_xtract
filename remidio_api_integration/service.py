@@ -14,7 +14,7 @@ from uuid import uuid4
 import yaml
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
-from services.encounter_referral_suggestion import attachment_needs_referral_recovery
+from services.encounter_referral_suggestion import attachment_needs_referral_recovery, effective_referral_positive_diseases
 
 from auth.utils import utcnow
 from data_authorization.service import project_role_grant_exists_clause
@@ -482,7 +482,7 @@ def _encounter_set_browser_detail(db: Session, user, encounter_id: int, *, no_pi
         "lab_unit_name": encounter.lab_unit.name if encounter.lab_unit else None,
         "verified_status": encounter.encounter_verified_status or "pending",
         "referral_suggestion": encounter.referral_suggestion,
-        "positive_diseases": list(encounter.referral_positive_diseases_json or []),
+        "positive_diseases": effective_referral_positive_diseases(db, encounter),
         "verification_edit": None if no_pii or encounter.encounter_verified_status == "verified"
         else _verification_edit_context(db, encounter),
         # Free text typed by the verifier may carry identifiers, so it is withheld from the no-PII browser.

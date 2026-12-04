@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from auth.utils import utcnow
 from encounter_sets.permissions import apply_classical_or_project_permission_scope
 from models import EncounterSetImage, PatientEncounters, EncounterSetGradingPackage
-from services.encounter_referral_suggestion import normalize_referral_suggestion, update_encounter_referral_suggestion_from_attachments
+from encounter_sets.models import EncounterSetAttachment
+from services.encounter_referral_suggestion import derive_referral_positive_diseases_from_attachment_metadata, normalize_referral_suggestion, update_encounter_referral_suggestion_from_attachments
 from services.encounter_set_ai_inference import create_wadhwani_task_ids_for_encounter
 from services.project_referral_diseases import canonicalize_project_positive_diseases, list_project_positive_disease_options
 from upload_profiles.image_task_routing import missing_image_task_routing_fields, required_image_task_routing_fields
@@ -71,6 +72,11 @@ def finalize(db, *, user, encounter_uuid: str, review_all: bool = False, suppres
         update_encounter_referral_suggestion_from_attachments(db, encounter.id, preserve_existing_when_missing=True)
     if encounter.referral_suggestion == "yes":
         values = list(encounter.referral_positive_diseases_json or [])
+        if not values:
+            attachments = db.query(EncounterSetAttachment.metadata_json).filter_by(patient_encounter_id=encounter.id).all()
+            inferred = derive_referral_positive_diseases_from_attachment_metadata(metadata for (metadata,) in attachments)
+            supported, _unsupported = canonicalize_project_positive_diseases(db, project_id=encounter.project_id, values=inferred)
+            values = list(supported)
         if not values:
             options = list_project_positive_disease_options(db, project_id=encounter.project_id)
             if len(options) == 1:

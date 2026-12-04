@@ -236,3 +236,41 @@ def test_sampling_rollup_distinguishes_known_shortage_from_unknown_history():
     assert result.verified == 1 and result.failed == 0
     assert result.sampling_requested == 2 and result.sampling_selected == 1 and result.sampling_shortfall == 1
     assert result.sampling_unknown == 1 and result.sampling_busy == 1
+
+
+@pytest.mark.parametrize("code,result", [
+    ("dr", "Signs of DR detected. Examples of lesions are highlighted."),
+    ("amd", "Signs of AMD detected. Examples of lesions are highlighted."),
+    ("glaucoma", "Referable Glaucoma - Referral suggested"),
+])
+def test_worker_recovers_missing_positive_disease_from_report(
+    job_runtime, encounter_set_data, db_session, code, result
+):
+    from encounter_sets.models import EncounterSetAttachment
+    from models import Disease, ProjectReferralDisease
+
+    encounter = encounter_set_data["encounter"]
+    db_session.query(EncounterSetAttachment).filter_by(patient_encounter_id=encounter.id).delete(synchronize_session=False)
+    disease = Disease(name="Diabetic Retinopathy" if code == "dr" else "Report positive " + code, remidio_ocr_linkage=code)
+    db_session.add(disease)
+    db_session.flush()
+    db_session.add(ProjectReferralDisease(project_id=encounter.project_id, disease_id=disease.id))
+    encounter.referral_suggestion = "yes"
+    encounter.referral_positive_diseases_json = []
+    reports = {code + "_report": {code + "_data": {"result": result}}}
+    if code != "glaucoma":
+        reports["glaucoma_report"] = {"glaucoma_data": {"result": "No Referable Glaucoma - Re-examine after 12 months"}}
+    db_session.add(EncounterSetAttachment(
+        patient_encounter_id=encounter.id, asset_kind="pdf",
+        original_filename="report.pdf", stored_filename="report.pdf", folder_rel="files/test",
+        metadata_json={"ocr": reports, "warning": "Images insufficient for accurate DR screening"},
+    ))
+    user = manager(db_session, encounter_set_data, "verification_report_" + code)
+    job = jobs.create_job(selection(encounter_set_data), user_id=user.id)
+    db_session.flush()
+    jobs.process_job(job.token)
+    db_session.refresh(encounter)
+    result_job = jobs.get_job(job.token, user_id=user.id)
+    assert encounter.encounter_verified_status == "verified", result_job.errors
+    assert encounter.referral_suggestion == "yes"
+    assert set(encounter.referral_positive_diseases_json) == ({disease.name, "Glaucoma"} if code == "glaucoma" else {disease.name})

@@ -83,6 +83,8 @@ Each encounter uses one transaction to lock the encounter/images, validate requi
 
 Bulk verification does **not** run or enqueue WAI inference. Use the separate WAI action for inference.
 
+For a referral-positive encounter with an empty positive-disease list, verification derives DR, AMD, and glaucoma positives from parsed Remidio attachment reports and maps them to the project's grading/referral disease options. Existing disease selections are preserved. Negative findings for another disease do not cancel a positive report, and an image-quality warning does not erase an explicit positive result. If no supported disease can be derived, the existing validation error still requires manual attention.
+
 ## Errors
 
 Errors use `{"success": false, "message": "..."}`:

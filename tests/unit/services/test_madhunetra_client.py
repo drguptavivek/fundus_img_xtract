@@ -234,3 +234,21 @@ def test_presign_does_not_retry_a_doubled_url_404():
     else:
         raise AssertionError("expected MadhuNetrAIError")
     assert len(session.calls) == 1
+
+
+def test_submit_retries_share_four_minute_budget():
+    elapsed = [0.0]
+    session = Session(posts=[requests.Timeout(), requests.Timeout()])
+    original_post = session.post
+    def post(url, **kwargs):
+        elapsed[0] += kwargs["timeout"]
+        return original_post(url, **kwargs)
+    session.post = post
+    client = MadhuNetrAIClient(base_url="https://wai.example", token="secret", session=session,
+        clock=lambda: elapsed[0], sleep=lambda delay: elapsed.__setitem__(0, elapsed[0] + delay))
+    with pytest.raises(MadhuNetrAIError) as error:
+        client.submit(request_id="stable", patient={}, images=[])
+    assert error.value.code == "submit_timeout"
+    assert elapsed[0] == 240
+    assert [call[2]["timeout"] for call in session.calls] == [180, 58]
+    assert all(call[2]["json"]["request_id"] == "stable" for call in session.calls)

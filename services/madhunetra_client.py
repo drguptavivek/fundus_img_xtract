@@ -12,6 +12,7 @@ import requests
 PRESIGN_TIMEOUT_SECONDS = 30
 UPLOAD_TIMEOUT_SECONDS = 60
 SUBMIT_TIMEOUT_SECONDS = 180
+SUBMIT_RETRY_BUDGET_SECONDS = 240
 API_USER_AGENT = "FundusImageXtract/1.0"
 # Presign is cheap and idempotent - it reserves upload URLs against a request_id
 # that is already durable - so one short retry absorbs a dropped connection
@@ -74,11 +75,13 @@ class MadhuNetrAIClient:
         token: str,
         session: requests.Session | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._token = token
         self._session = session or requests.Session()
         self._sleep = sleep
+        self._clock = clock
 
     def presign(self, *, request_id: str, images: list[dict[str, str]]) -> dict[str, Any]:
         """Reserve one upload URL per image, retrying only transient failures.
@@ -161,17 +164,24 @@ class MadhuNetrAIClient:
         patient: dict[str, Any],
         images: list[dict[str, str]],
     ) -> dict[str, Any]:
+        deadline = self._clock() + SUBMIT_RETRY_BUDGET_SECONDS
         delays = (0, *SUBMIT_RETRY_DELAYS_SECONDS)
         last_error: MadhuNetrAIError | None = None
         for attempt, delay in enumerate(delays):
+            remaining = deadline - self._clock()
+            if remaining <= delay:
+                raise MadhuNetrAIError("submit", "submit_timeout", "MadhuNetrAI submit retry budget exhausted; outcome is unknown. Retry with the same request_id.", retryable=True)
             if delay:
                 self._sleep(delay)
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                raise MadhuNetrAIError("submit", "submit_timeout", "MadhuNetrAI submit retry budget exhausted; outcome is unknown. Retry with the same request_id.", retryable=True)
             try:
                 response = self._session.post(
                     f"{self.base_url}/api/inference/",
                     headers=_api_headers(self._token),
                     json={"request_id": request_id, "patient": patient, "images": images},
-                    timeout=SUBMIT_TIMEOUT_SECONDS,
+                    timeout=min(SUBMIT_TIMEOUT_SECONDS, remaining),
                 )
             except requests.RequestException as exc:
                 last_error = MadhuNetrAIError(

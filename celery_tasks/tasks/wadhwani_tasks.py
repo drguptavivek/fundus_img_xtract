@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from billiard.exceptions import SoftTimeLimitExceeded
 
 from celery_app import celery_app
 
@@ -193,9 +194,13 @@ def run_madhunetra_dr_dme_batch_task(
 ) -> None:
     """Process one durable MadhuNetrAI screening per EncounterSet."""
     _ = self, hospital_id
-    db_set_job_status(job_token, "processing")
+    from db_transaction_manager import transaction_scope
+    from remote_inference.batch_recovery import claim_batch
+    with transaction_scope() as db:
+        if not claim_batch(db, job_token):
+            return
     errors = 0
-    for encounter_id in encounter_ids:
+    for index, encounter_id in enumerate(encounter_ids):
         item_key = f"encounter:{encounter_id}"
         db_set_item_state(job_token, item_key, "processing", json.dumps({"message": "Submitting encounter to MadhuNetrAI"}))
         try:
@@ -219,6 +224,12 @@ def run_madhunetra_dr_dme_batch_task(
                     }
                 ),
             )
+        except SoftTimeLimitExceeded:
+            detail = json.dumps({"message": "Batch time limit reached. Unfinished work stopped; any remote submission outcome must be reconciled before retry.", "error_code": "batch_timeout"})
+            for pending_id in encounter_ids[index:]:
+                db_set_item_state(job_token, f"encounter:{pending_id}", "error", detail)
+            db_set_job_status(job_token, "partial" if index > errors else "error", error="DR/DME batch time limit reached; completed results preserved.")
+            return
         except Exception as exc:  # noqa: BLE001
             errors += 1
             safe_error = sanitize_log_value(

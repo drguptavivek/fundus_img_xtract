@@ -10,6 +10,14 @@ from celery_tasks.tasks import wadhwani_tasks
 
 
 def test_madhunetra_failure_is_written_to_sanitized_wai_log(monkeypatch, caplog):
+    from remote_inference import batch_recovery
+    from contextlib import contextmanager
+    @contextmanager
+    def transaction():
+        yield None
+    monkeypatch.setattr("db_transaction_manager.transaction_scope", transaction)
+    monkeypatch.setattr(batch_recovery, "claim_batch", lambda db, token: True)
+    monkeypatch.setattr(wadhwani_tasks.wai_logger, "propagate", True)
     class ProviderError(RuntimeError):
         step = "submit"
         code = "model_unavailable"
@@ -202,3 +210,30 @@ def test_wadhwani_retry_passes_are_serial_with_two_second_item_gap(monkeypatch):
     assert attempts == {1: 3, 2: 3}
     assert maximum_retry_active == 1
     assert sleeps == [5, 2, 5, 2]
+
+
+def test_dr_dme_soft_limit_preserves_success_and_stops_remaining(monkeypatch):
+    from contextlib import contextmanager
+    from billiard.exceptions import SoftTimeLimitExceeded
+    from remote_inference import batch_recovery
+    @contextmanager
+    def transaction():
+        yield None
+    monkeypatch.setattr("db_transaction_manager.transaction_scope", transaction)
+    monkeypatch.setattr(batch_recovery, "claim_batch", lambda db, token: True)
+    called = []
+    def run(**kwargs):
+        called.append(kwargs["encounter_id"])
+        if len(called) == 2:
+            raise SoftTimeLimitExceeded()
+        return SimpleNamespace(run_id=1, request_id="r", report_id="p", status="success", reused=False)
+    states, jobs = [], []
+    monkeypatch.setattr(wadhwani_tasks, "run_encounter_inference", run)
+    monkeypatch.setattr(wadhwani_tasks, "db_set_item_state", lambda token, item, state, detail=None: states.append((item, state)))
+    monkeypatch.setattr(wadhwani_tasks, "db_set_job_status", lambda token, status, **kwargs: jobs.append(status))
+    wadhwani_tasks.run_madhunetra_dr_dme_batch_task.run("token", [1, 2, 3], user_id=1)
+    assert called == [1, 2]
+    assert ("encounter:1", "ok") in states
+    assert ("encounter:1", "error") not in states
+    assert ("encounter:2", "error") in states and ("encounter:3", "error") in states
+    assert jobs[-1] == "partial"

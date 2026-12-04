@@ -21,6 +21,7 @@ from remote_inference.models import (
     ProjectEncounterAIWorkflow,
 )
 from remote_inference.automated_service import _project_capabilities
+from remote_inference.batch_recovery import is_stale
 from upload_profiles.admin_service import MutationResult
 from upload_profiles.service import manager_lab_unit_ids
 from utils.celery_helpers import enqueue_task
@@ -348,10 +349,11 @@ def load_job_payload(db, job_token: str) -> dict[str, Any] | None:
                 "outputs": outputs,
             }
         )
+    stalled = is_stale(job, items)
     return {
         "token": job.token,
-        "status": job.status,
-        "error": job.error,
+        "status": "stalled" if stalled else job.status,
+        "error": "No batch progress for 15 minutes. Check the worker before closing or retrying this job; remote submission outcomes may be unknown." if stalled else job.error,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "items": rows,

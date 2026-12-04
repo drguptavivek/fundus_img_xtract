@@ -139,6 +139,10 @@ def make_celery_app() -> Celery:
             "task": "celery_tasks.tasks.maintenance_tasks.check_celery_queues_task",
             "schedule": celery_schedule(max(60, queue_monitor_interval)),
         }
+        beat_schedule["cleanup-abandoned-dr-dme-batches"] = {
+            "task": "celery_tasks.tasks.maintenance_tasks.cleanup_abandoned_dr_dme_batches_task",
+            "schedule": 300.0,
+        }
 
         beat_schedule["grading-workbench-expire-leases"] = {
             "task": "celery_tasks.tasks.maintenance_tasks.expire_grading_workbench_sessions_task",

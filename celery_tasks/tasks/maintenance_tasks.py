@@ -25,6 +25,23 @@ from grading.workbench.service import expire_stale_sessions
 _LOGGER = logging.getLogger("maintenance")
 
 
+@celery_app.task(name="celery_tasks.tasks.maintenance_tasks.cleanup_abandoned_dr_dme_batches_task", acks_late=True)
+def cleanup_abandoned_dr_dme_batches_task():
+    import socket
+    from remote_inference.batch_recovery import cleanup_abandoned_batches, worker_snapshot
+
+    try:
+        snapshot = worker_snapshot(celery_app, required_node=f"celery@{socket.gethostname()}")
+    except Exception:
+        _LOGGER.warning("DR/DME cleanup skipped: worker inspection incomplete")
+        return {"skipped": True}
+    with transaction_scope() as db:
+        rows = cleanup_abandoned_batches(db, snapshot, apply=True)
+    closed = [row for row in rows if "closed_items" in row]
+    _LOGGER.info("DR/DME abandoned batch cleanup closed=%s", len(closed))
+    return {"closed": len(closed)}
+
+
 @celery_app.task(name="celery_tasks.tasks.maintenance_tasks.refresh_materialized_views_task", bind=True, acks_late=True)
 def refresh_materialized_views_task(self, user_id: int | None = None, hospital_id: int | None = None) -> bool:
     app = build_task_app()

@@ -90,3 +90,25 @@ The DR-DME batch status summary reports positive encounters and positive images 
 Provider upload failures are retried per image after 3 and 5 seconds. A 403 refreshes Presign with the same request ID and keys. Submit uses a 180-second timeout. Similarity scores of 80 or higher and image-level provider grading errors map both targets to the canonical ungradable grade while preserving raw evidence.
 
 Common errors are returned as `400` validation failures, `403` authorization failures, `409` capability/eligibility conflicts, and `202` accepted jobs. Provider execution branches on the documented provider error code, not mutable detail text.
+
+## Timeout and interrupted-batch cleanup
+
+The submit client retains its 180-second per-request timeout, but all submit attempts and retry delays share a 240-second monotonic retry budget. Each retry receives only the remaining budget. Exhaustion reports `submit_timeout` and an unknown remote outcome; reuse the durable request ID when reconciling/retrying. HTTP timeouts are socket timeouts, not an absolute wall-clock deadline for a server continuously streaming data. Presign and image upload timeouts remain 30 and 60 seconds per attempt. Worker-wide soft/hard batch limits remain 3300/3600 seconds by default. On a soft timeout, the batch marks its unfinished items as failed and stops; successful items remain intact. A hard kill or worker loss is reconciled by the maintenance task described below.
+
+The status DTO displays `stalled` after 15 minutes without job/item progress, with an explanation instead of indefinitely claiming active processing. This read is non-mutating. An active, long-running worker can still own a stalled batch; do not treat elapsed time alone as proof of abandonment.
+
+Celery Beat queues `cleanup_abandoned_dr_dme_batches_task` every five minutes. The maintenance worker requires matching active/reserved/scheduled inspection responses and its own node response. Failed/incomplete inspection leaves jobs untouched. Only stale **processing** DR/DME jobs with no Celery owner are closed; queued-only broker jobs are not cancelled. Successful items and all inference-run/grade rows remain intact, including records shared with newer batches. Unfinished items become errors with `worker_interrupted`, and the job becomes `partial` when successes exist, otherwise `error`. A terminal-job guard prevents an old redelivered batch from resurrecting the closed job. Unknown upstream submissions still require reconciliation.
+
+Operator scan (read-only, rolled back) from the repository:
+
+```bash
+docker compose exec -T celery-general-worker uv run python - < scripts/cleanup_stale_inference_jobs.py
+```
+
+Close one abandoned batch after reviewing the scan:
+
+```bash
+docker compose exec -T celery-general-worker uv run python - --token 0e9005a1736b40c7883e79d6e3caed9f --apply < scripts/cleanup_stale_inference_jobs.py
+```
+
+The script scans stale queued/processing database jobs of all types but closes only the explicitly selected DR/DME job after the same worker-ownership checks. It never revokes an active task or deletes clinical results. No new API endpoint is introduced. Activation requires coordinated web, general-worker and Beat restarts after active inference work has finished; no migration is needed.

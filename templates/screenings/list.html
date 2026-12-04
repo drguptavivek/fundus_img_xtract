@@ -13,6 +13,14 @@
     {# LEFT: Search #}
     <div class="col-12 col-lg-4 order-1">
       <form method="get" action="{{ url_for('screenings.list_screenings') }}" role="search">
+        <label for="screenings-source" class="form-label small">Screening source</label>
+        <select id="screenings-source" name="project_id" class="form-select form-select-sm mb-2">
+          <option value="legacy_zip" {% if source.value == 'legacy_zip' %}selected{% endif %}>Legacy ZIPs</option>
+          <option value="all" {% if source.value == 'all' %}selected{% endif %}>All authorized screenings</option>
+          {% for project in projects %}
+          <option value="{{ project.id }}" {% if source.value == project.id|string %}selected{% endif %}>{{ project.title }}</option>
+          {% endfor %}
+        </select>
         <div class="input-group input-group-sm" style="max-width: 520px;">
           <input type="search"
                  name="q"
@@ -22,7 +30,7 @@
                  aria-label="Search screenings">
           <button class="btn btn-primary" type="submit">Search</button>
           {% if q %}
-            <a class="btn btn-outline-secondary" href="{{ url_for('screenings.list_screenings') }}">Clear</a>
+            <a class="btn btn-outline-secondary" href="{{ url_for('screenings.list_screenings', project_id=source.value) }}">Clear</a>
           {% endif %}
         </div>
       </form>
@@ -45,6 +53,7 @@
            tabindex="{% if not has_prev %}-1{% else %}0{% endif %}">← Prev</a>
 
         <form class="d-inline" method="get" action="{{ url_for('screenings.list_screenings') }}">
+          <input type="hidden" name="project_id" value="{{ source.value }}">
           {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
           <label for="goto-page" class="visually-hidden">Go to page</label>
           <div class="page-box btn-sm">
@@ -170,7 +179,7 @@
             
             <div class="d-flex gap-2 flex-wrap align-items-lg-end">
               <a class="btn btn-primary btn-sm shadow-sm fw-semibold detail-btn px-3"
-                href="{{ url_for('screenings.screening_detail', encounter_id=enc.id) }}">
+                href="{{ url_for('screenings.screening_detail', encounter_id=enc.id, project_id=source.value, q=q) }}">
                 <span class="me-1" aria-hidden="true">
                   <!-- eye icon -->
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" focusable="false">

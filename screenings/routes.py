@@ -10,6 +10,7 @@ from sqlalchemy import and_, or_
 from auth.roles import roles_required
 from utils.rate_limiter import rate_limit
 from . import bp
+from .browse import ScreeningSource, project_options
 from models import (
     PatientEncounters, LabUnit, Hospital,
     EncounterFilePDF, DiabeticRetinopathyReport, GlaucomaReport, ZipFile
@@ -27,6 +28,10 @@ from .access import (
 @roles_required("admin", "fileUploader", "optometrist", "data_manager")
 @rate_limit("120 per minute")
 def list_screenings():
+    try:
+        source = ScreeningSource.parse(request.args.get("project_id"))
+    except ValueError as error:
+        abort(400, description=str(error))
     # Query params
     page = request.args.get("page", default=1, type=int) or 1
     q = (request.args.get("q") or "").strip()
@@ -62,6 +67,8 @@ def list_screenings():
             is_admin=is_admin_like,
             allowed_lab_unit_ids=allowed_lab_unit_ids,
         )
+        projects = project_options(db, base_q)
+        base_q = source.apply(base_q)
         if not is_admin_like and not allowed_lab_unit_ids:
             return render_template(
                 "screenings/list.html",
@@ -75,6 +82,7 @@ def list_screenings():
                 prev_url=None,
                 next_url=None,
                 q=q,
+                source=source, projects=projects,
             )
 
         # --- Search by patient_id or name ---
@@ -136,9 +144,10 @@ def list_screenings():
             has_prev=has_prev,
             has_next=has_next,
             # keep q in pagination links
-            prev_url=url_for("screenings.list_screenings", page=page-1, q=q) if has_prev else None,
-            next_url=url_for("screenings.list_screenings", page=page+1, q=q) if has_next else None,
+            prev_url=url_for("screenings.list_screenings", page=page-1, q=q, project_id=source.value) if has_prev else None,
+            next_url=url_for("screenings.list_screenings", page=page+1, q=q, project_id=source.value) if has_next else None,
             q=q,
+            source=source, projects=projects,
         )
 
 
@@ -146,6 +155,10 @@ def list_screenings():
 @roles_required("admin", "fileUploader", "optometrist", "data_manager")
 @rate_limit("120 per minute")
 def screening_detail(encounter_id: int):
+    try:
+        source = ScreeningSource.parse(request.args.get("project_id", "all"))
+    except ValueError as error:
+        abort(400, description=str(error))
     IMAGE_EXTS = {"jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp"}
 
     is_admin_like = current_user.has_role("admin")
@@ -175,11 +188,11 @@ def screening_detail(encounter_id: int):
         # same labs as the detail view above -- otherwise stepping through the
         # list walks straight out of the user's scope.
         def _nav_scope(q):
-            return apply_screening_scope(
+            return source.apply(apply_screening_scope(
                 q,
                 is_admin=is_admin_like,
                 allowed_lab_unit_ids=allowed_lab_unit_ids,
-            )
+            ))
 
         prev_enc = (
             _nav_scope(
@@ -211,8 +224,8 @@ def screening_detail(encounter_id: int):
             .order_by(PatientEncounters.capture_date.desc(), PatientEncounters.id.desc())
             .first()
         )
-        prev_url = url_for("screenings.screening_detail", encounter_id=prev_enc.id) if prev_enc else None
-        next_url = url_for("screenings.screening_detail", encounter_id=next_enc.id) if next_enc else None
+        prev_url = url_for("screenings.screening_detail", encounter_id=prev_enc.id, project_id=source.value, q=request.args.get("q", "")) if prev_enc else None
+        next_url = url_for("screenings.screening_detail", encounter_id=next_enc.id, project_id=source.value, q=request.args.get("q", "")) if next_enc else None
 
         # Images can come from legacy ZIP rows or newer EncounterSet rows.
         images = []
@@ -238,7 +251,7 @@ def screening_detail(encounter_id: int):
             images=images,
             dr_reports=dr_reports,
             gl_reports=gl_reports,
-            back_url=url_for("screenings.list_screenings"),
+            back_url=url_for("screenings.list_screenings", project_id=source.value, q=request.args.get("q", "")),
             prev_url=prev_url,
             next_url=next_url,
             gallery_id=gallery_id,

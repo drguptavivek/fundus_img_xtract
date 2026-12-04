@@ -71,7 +71,7 @@ class TestScreeningsIsolation:
         user = db_session.merge(hosp_a_data_manager)
         client = auth_client(user)
 
-        list_response = client.get("/screenings/", follow_redirects=True)
+        list_response = client.get("/screenings/?project_id=all", follow_redirects=True)
         assert list_response.status_code == 200
         list_content = list_response.data.decode()
         assert f"/media/encounter_set/img/{image.uuid}/thumbnail" in list_content

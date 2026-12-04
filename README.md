@@ -143,7 +143,7 @@ The application maintains extensive audit trails across all critical operations:
 - **Audit Trails**: Full logging of API upload events and source metadata
 
 #### **EncounterSet Uploads**
-- [Screenings browser](docs/04-Grade/screenings-browser.md): Legacy ZIPs by default, with authorized project/source selection.
+- [Screenings browser](docs/04-Grade/screenings-browser.md): Legacy ZIPs by default, authorized source selection, Remidio/WAI results, and stored age/sex.
 - **Bundle Management**: Upload and manage encounter sets as a cohesive unit
 - **Task Creation**: Uses EncounterSetType/profile mappings and optional grading package definitions for image-scoped and encounter-scoped targets
 - **Workflow Integration**: Supports downstream verification and grading flows

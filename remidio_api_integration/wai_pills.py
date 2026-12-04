@@ -14,7 +14,7 @@ from typing import Iterable
 
 from sqlalchemy.orm import Session
 
-from models import AIModel, Disease, DiseaseGrading, EncounterSetImage, Grade, GradingTask
+from models import AIModel, Disease, DiseaseGrading, EncounterFile, EncounterSetImage, Grade, GradingTask
 
 WAI_KINDS = ("dr", "dme", "glaucoma")
 WAI_PILL_LABELS = {"dr": "MN-DR", "dme": "MN-DME", "glaucoma": "RPC-Glau"}
@@ -95,9 +95,11 @@ def is_positive_impression(kind: str, impression: str | None) -> bool:
 
 
 def wai_results_by_encounter(
-    db: Session, encounter_ids: Iterable[int]
+    db: Session, encounter_ids: Iterable[int], *, legacy_zip: bool = False
 ) -> dict[int, dict[int, dict[str, WaiResult]]]:
-    """encounter_id -> encounter_set_image_id -> kind ('dr'/'dme'/'glaucoma') -> result.
+    """encounter_id -> image_id -> kind ('dr'/'dme'/'glaucoma') -> result.
+
+    Defaults to EncounterSet images; legacy_zip selects legacy EncounterFile IDs.
 
     One batched query for any number of encounters (the left rail lists up to 300).
     Grade.ai_model_id (not the denormalized ai_model_name/ai_model_version columns,
@@ -108,10 +110,12 @@ def wai_results_by_encounter(
     ids = list(encounter_ids)
     if not ids:
         return {}
+    image_model = EncounterFile if legacy_zip else EncounterSetImage
+    task_image_id = GradingTask.encounter_file_id if legacy_zip else GradingTask.encounter_set_image_id
     rows = (
         db.query(
-            EncounterSetImage.patient_encounter_id,
-            GradingTask.encounter_set_image_id,
+            image_model.patient_encounter_id,
+            task_image_id,
             Disease,
             AIModel,
             DiseaseGrading.impression,
@@ -119,10 +123,10 @@ def wai_results_by_encounter(
         .select_from(Grade)
         .join(GradingTask, GradingTask.id == Grade.task_id)
         .join(Disease, Disease.id == GradingTask.disease_id)
-        .join(EncounterSetImage, EncounterSetImage.id == GradingTask.encounter_set_image_id)
+        .join(image_model, image_model.id == task_image_id)
         .outerjoin(AIModel, AIModel.id == Grade.ai_model_id)
         .outerjoin(DiseaseGrading, DiseaseGrading.id == Grade.disease_grading_id)
-        .filter(EncounterSetImage.patient_encounter_id.in_(ids), Grade.role_slot == "ai")
+        .filter(image_model.patient_encounter_id.in_(ids), Grade.role_slot == "ai")
         .distinct()
         .all()
     )

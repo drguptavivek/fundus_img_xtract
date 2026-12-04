@@ -11,6 +11,7 @@ from auth.roles import roles_required
 from utils.rate_limiter import rate_limit
 from . import bp
 from .browse import ScreeningSource, project_options
+from .presentation import summaries
 from models import (
     PatientEncounters, LabUnit, Hospital,
     EncounterFilePDF, DiabeticRetinopathyReport, GlaucomaReport, ZipFile
@@ -50,6 +51,7 @@ def list_screenings():
                 joinedload(PatientEncounters.zip_file),
                 selectinload(PatientEncounters.glaucoma_reports),
                 selectinload(PatientEncounters.dr_reports),
+                selectinload(PatientEncounters.amd_reports),
                 selectinload(PatientEncounters.encounter_files),
                 selectinload(PatientEncounters.encounter_file_pdfs),
                 selectinload(PatientEncounters.encounter_set_images),
@@ -137,6 +139,7 @@ def list_screenings():
             "screenings/list.html",
             items=items,
             source_contexts={enc.id: _screening_source_context(enc) for enc in items},
+            screening_summaries=summaries(db, items),
             page=page,
             per_page=per_page,
             total=total,

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_forms.html" as forms %}
+{% from "remidio_api_uploads/_wai_pills.html" import refer_pill, wai_pills %}
 {% block title %}Screenings{% endblock %}
 
 {% block content %}
@@ -86,6 +87,7 @@
 <div class="row g-3">
   {% for enc in items %}
   {% set source_context = source_contexts.get(enc.id, {}) %}
+  {% set summary = (screening_summaries | default({})).get(enc.id, {'age': none, 'sex': none, 'referral': enc.referral_suggestion or 'missing', 'wai_pills': []}) %}
   {# collect images #}
   {% set images = [] %}
   {% for ef in enc.encounter_files %}
@@ -105,6 +107,14 @@
           <div class="flex-grow-1 min-w-0">
             <!-- Patient Name -->
             <h5 class="fw-bold text-truncate mb-2">{{ enc.name or '—' }}</h5>
+            <div class="small text-muted mb-2">Age: {{ summary.age if summary.age is not none else '—' }} · Sex: {{ summary.sex if summary.sex is not none else '—' }}</div>
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-2" aria-label="Inference results">
+              {{ refer_pill(summary.referral) }}
+              {% if summary.referral == 'no' %}<span class="badge rounded-pill text-bg-secondary">Remidio: No referral advised</span>
+              {% elif summary.referral == 'missing' %}<span class="badge rounded-pill text-bg-light">Remidio: Not recorded</span>{% endif %}
+              {{ wai_pills(summary.wai_pills, show_grade=true) }}
+              {% if not summary.wai_pills %}<span class="small text-muted">WAI: No result recorded</span>{% endif %}
+            </div>
             
             <!-- Details Grid -->
             <div class="row g-2 g-md-3">

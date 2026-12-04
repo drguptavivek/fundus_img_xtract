@@ -325,3 +325,40 @@ def test_pending_ocr_recovers_completed_report_missing_referral(
     assert len(queued) == (0 if has_result else 1)
     db_session.refresh(encounter)
     assert encounter.referral_suggestion == ("no" if has_result else "missing")
+
+
+@pytest.mark.parametrize("referral", ["missing", "yes"])
+def test_pending_ocr_reruns_flag_positive_without_positive_disease(
+    job_runtime, auth_client_factory, encounter_set_data, db_session, csrf_token, monkeypatch, referral
+):
+    from celery_tasks.tasks.encounter_set_tasks import process_encounter_set_attachment_pdf_ocr_task
+
+    encounter = encounter_set_data["encounter"]
+    encounter.referral_suggestion = referral
+    encounter.referral_positive_diseases_json = []
+    attachment = encounter_set_data["attachment"]
+    attachment.metadata_json = {
+        "remidio_report_id": 42, "remidio_report_type": "aiReport",
+        "ai_suggested_refer": True, "gma_suggested_refer": True,
+        "ocr": {"status": "completed", "glaucoma_report": {"glaucoma_data": {
+            "result": "No Referable Glaucoma - Re-examine after 12 months",
+        }}},
+    }
+    user = manager(db_session, encounter_set_data, "ocr_flag_recovery_" + referral)
+    queued = []
+    monkeypatch.setattr(process_encounter_set_attachment_pdf_ocr_task, "apply_async", lambda **kwargs: queued.append(kwargs))
+    client = auth_client_factory(user)
+    url = f"/api/remidio/projects/{encounter.project_id}/encounter-set-attachment-ocr/pending"
+    assert client.get(url).json["data"]["pending_count"] == 1
+    response = client.post(url, json={}, headers={"X-CSRFToken": csrf_token})
+    assert response.status_code == 200, response.json
+    assert response.json["data"]["newly_queued_count"] == 1
+    assert queued[0]["args"] == [attachment.id]
+    db_session.refresh(attachment)
+    db_session.refresh(encounter)
+    assert attachment.metadata_json["ocr"]["status"] == "queued"
+    assert encounter.referral_suggestion == "yes"
+    assert encounter.referral_positive_diseases_json == []
+    repeated = client.post(url, json={}, headers={"X-CSRFToken": csrf_token})
+    assert repeated.json["data"]["newly_queued_count"] == 0
+    assert len(queued) == 1

@@ -22,6 +22,12 @@ The response `data` includes `status`, queue/start/completion/failure timestamps
 
 The verification UI polls this endpoint while its OCR progress modal is open. Closing the modal after a terminal state reloads the document panel from the server so the latest report fields are displayed.
 
+## Recover project reports with missing Referral
+
+`GET /api/remidio/projects/{project_id}/encounter-set-attachment-ocr/pending` returns scoped project OCR counts. `POST` to the same endpoint queues pending Remidio AI-report PDFs and returns `newly_queued_count` and `queued_attachment_ids` alongside those counts. It uses the same roles and upload scope as attachment OCR; POST requires `X-CSRFToken` and accepts an empty JSON object. Active queued/processing attachments are not queued again.
+
+Completed reports for unverified encounters with missing Referral Yes/No count as pending recovery. POST first derives referral status and project-supported positive diseases from saved attachment findings; if Referral remains missing, it queues PDF OCR again. Verified/excluded encounters are not selected for this additional recovery. A completed OCR attempt with no usable result can still require manual referral selection. After recovery completes, retry verification. These endpoints return JSON only, with no HTMX fragments.
+
 ### Patient demographics
 
 Report OCR may additionally return `patient_demographics` with clear

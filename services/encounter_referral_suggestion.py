@@ -19,6 +19,18 @@ REFERRAL_SUGGESTION_VALUES = {
     REFERRAL_SUGGESTION_NO,
     REFERRAL_SUGGESTION_MISSING,
 }
+
+
+def attachment_needs_referral_recovery(attachment: EncounterSetAttachment) -> bool:
+    """Completed OCR still needs recovery when a pending encounter lacks referral."""
+    encounter = attachment.patient_encounter
+    return bool(
+        encounter is not None
+        and encounter.encounter_verified_status not in {"verified", "excluded"}
+        and normalize_referral_suggestion(encounter.referral_suggestion) == REFERRAL_SUGGESTION_MISSING
+    )
+
+
 def normalize_referral_suggestion(value: Any) -> str:
     normalized = str(value or "").strip().lower()
     if normalized in REFERRAL_SUGGESTION_VALUES:

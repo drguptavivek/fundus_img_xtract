@@ -70,6 +70,8 @@ def finalize(db, *, user, encounter_uuid: str, review_all: bool = False, suppres
         raise VerificationError(f"Cannot finalize: {unreviewed} image(s) not yet reviewed. Please review all images before verifying.")
     if normalize_referral_suggestion(encounter.referral_suggestion) == "missing":
         update_encounter_referral_suggestion_from_attachments(db, encounter.id, preserve_existing_when_missing=True)
+    if normalize_referral_suggestion(encounter.referral_suggestion) == "missing":
+        raise VerificationError("Cannot finalize: Referral Yes/No is missing. Run pending report OCR, wait for completion, then retry verification; if no report result is available, set Referral on the Verify page.")
     if encounter.referral_suggestion == "yes":
         values = list(encounter.referral_positive_diseases_json or [])
         if not values:

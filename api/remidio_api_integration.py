@@ -7,6 +7,8 @@ import logging
 from flask import jsonify, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+from services.encounter_referral_suggestion import attachment_needs_referral_recovery, update_encounter_referral_suggestion_from_attachments
 
 from auth.roles import roles_required
 from auth.utils import utcnow
@@ -311,10 +313,14 @@ def queue_project_pending_encounter_set_attachment_ocr(project_id: int):
                     continue
                 current_ocr = metadata.get("ocr") if isinstance(metadata.get("ocr"), dict) else {}
                 status = current_ocr.get("status")
-                if status in {"completed", "completed_no_reports_detected"}:
-                    continue
                 if status in {"queued", "processing"}:
                     continue
+                if status in {"completed", "completed_no_reports_detected"}:
+                    if not attachment_needs_referral_recovery(attachment):
+                        continue
+                    update_encounter_referral_suggestion_from_attachments(db, attachment.patient_encounter_id)
+                    if not attachment_needs_referral_recovery(attachment):
+                        continue
                 metadata["ocr"] = {
                     **current_ocr,
                     "status": "queued",
@@ -361,6 +367,7 @@ def queue_project_pending_encounter_set_attachment_ocr(project_id: int):
 def _project_pdf_attachment_query(db, project_id: int):
     query = (
         db.query(EncounterSetAttachment)
+        .options(joinedload(EncounterSetAttachment.patient_encounter))
         .join(PatientEncounters, EncounterSetAttachment.patient_encounter_id == PatientEncounters.id)
         .filter(
             PatientEncounters.project_id == project_id,
@@ -400,7 +407,7 @@ def _project_ocr_counts(attachments: list[EncounterSetAttachment]) -> dict:
             counts["queued_count"] += 1
         elif status == "processing":
             counts["processing_count"] += 1
-        elif status in {"completed", "completed_no_reports_detected"}:
+        elif status in {"completed", "completed_no_reports_detected"} and not attachment_needs_referral_recovery(attachment):
             counts["done_count"] += 1
         elif status == "failed":
             counts["failed_count"] += 1

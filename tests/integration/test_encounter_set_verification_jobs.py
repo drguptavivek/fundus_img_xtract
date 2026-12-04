@@ -274,3 +274,46 @@ def test_worker_recovers_missing_positive_disease_from_report(
     assert encounter.encounter_verified_status == "verified", result_job.errors
     assert encounter.referral_suggestion == "yes"
     assert set(encounter.referral_positive_diseases_json) == ({disease.name, "Glaucoma"} if code == "glaucoma" else {disease.name})
+
+
+def test_worker_requires_referral_yes_or_no(job_runtime, encounter_set_data, db_session):
+    from encounter_sets.models import EncounterSetAttachment
+
+    encounter = encounter_set_data["encounter"]
+    db_session.query(EncounterSetAttachment).filter_by(patient_encounter_id=encounter.id).delete(synchronize_session=False)
+    encounter.referral_suggestion = "missing"
+    user = manager(db_session, encounter_set_data, "verification_missing_referral")
+    job = jobs.create_job(selection(encounter_set_data), user_id=user.id)
+    jobs.process_job(job.token)
+    result = jobs.get_job(job.token, user_id=user.id)
+    assert result.failed == 1
+    assert "Referral Yes/No is missing" in result.errors[0]["message"]
+    db_session.refresh(encounter)
+    assert encounter.encounter_verified_status != "verified"
+    assert not encounter_set_data["image"].is_reviewed
+
+
+@pytest.mark.parametrize("has_result", [True, False])
+def test_pending_ocr_recovers_completed_report_missing_referral(
+    job_runtime, auth_client_factory, encounter_set_data, db_session, csrf_token, monkeypatch, has_result
+):
+    from celery_tasks.tasks.encounter_set_tasks import process_encounter_set_attachment_pdf_ocr_task
+
+    encounter = encounter_set_data["encounter"]
+    encounter.referral_suggestion = "missing"
+    attachment = encounter_set_data["attachment"]
+    attachment.metadata_json = {
+        "remidio_report_id": 42, "remidio_report_type": "aiReport",
+        "ocr": {"status": "completed", **({"dr_report": {"dr_data": {"result": "No signs of DR detected."}}} if has_result else {})},
+    }
+    user = manager(db_session, encounter_set_data, "ocr_recovery_" + str(has_result))
+    queued = []
+    monkeypatch.setattr(process_encounter_set_attachment_pdf_ocr_task, "apply_async", lambda **kwargs: queued.append(kwargs))
+    client = auth_client_factory(user)
+    url = f"/api/remidio/projects/{encounter.project_id}/encounter-set-attachment-ocr/pending"
+    response = client.post(url, json={}, headers={"X-CSRFToken": csrf_token})
+    assert response.status_code == 200, response.json
+    assert response.json["data"]["newly_queued_count"] == (0 if has_result else 1)
+    assert len(queued) == (0 if has_result else 1)
+    db_session.refresh(encounter)
+    assert encounter.referral_suggestion == ("no" if has_result else "missing")

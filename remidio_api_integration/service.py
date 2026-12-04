@@ -14,6 +14,7 @@ from uuid import uuid4
 import yaml
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
+from services.encounter_referral_suggestion import attachment_needs_referral_recovery
 
 from auth.utils import utcnow
 from data_authorization.service import project_role_grant_exists_clause
@@ -263,6 +264,7 @@ def _apply_encounter_set_browser_scope(query, model_class, user, *, no_pii: bool
 def count_project_pending_attachment_ocr(db: Session, user, project_id: int) -> int:
     query = (
         db.query(EncounterSetAttachment)
+        .options(selectinload(EncounterSetAttachment.patient_encounter))
         .join(PatientEncounters, EncounterSetAttachment.patient_encounter_id == PatientEncounters.id)
         .filter(
             PatientEncounters.project_id == project_id,
@@ -730,7 +732,7 @@ def _attachment_ocr_is_remaining(attachment: EncounterSetAttachment) -> bool:
         return False
     metadata = attachment.metadata_json or {}
     ocr = metadata.get("ocr") if isinstance(metadata.get("ocr"), dict) else {}
-    return ocr.get("status") not in {"completed", "completed_no_reports_detected"}
+    return ocr.get("status") not in {"completed", "completed_no_reports_detected"} or attachment_needs_referral_recovery(attachment)
 
 
 def _attachment_is_remidio_ai_report(attachment: EncounterSetAttachment) -> bool:

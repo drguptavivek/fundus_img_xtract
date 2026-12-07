@@ -59,6 +59,7 @@
     fillOpacity: 0.35,
     brushCursorPoint: null,
     pendingCreateType: null,
+    lastCreateType: null,
     boxActionsRevealAtMs: 0,
   };
 
@@ -137,14 +138,45 @@
     applyHistorySnapshot(ctx, snapshot);
   }
 
+  function notifyUser(message, level = "warning") {
+    if (window.flashToast) {
+      window.flashToast(message, level);
+      return;
+    }
+    const el = document.createElement("div");
+    el.className = `alert alert-${level} position-fixed top-0 start-50 translate-middle-x mt-3 shadow`;
+    el.style.zIndex = "1090";
+    el.setAttribute("role", "alert");
+    el.textContent = message;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  }
+
+  // Single-instance classes allow one annotation; explain instead of silently reusing it.
+  function blockedBySingleInstance(ctx) {
+    if (!ctx || state.activeFeatureId == null) return false;
+    const projectClass = projectClassForFeature(ctx, state.activeFeatureId);
+    if (!projectClass || projectClass.multiple_instances !== false) return false;
+    const existing = getItemsForFeature(ctx, state.activeFeatureId)[0];
+    if (!existing || (!existing.roi && !(existing.polygon || []).length && !(existing.mask?.cells || []).length)) {
+      return false;
+    }
+    notifyUser(
+      `Class "${projectClass.key}" allows only one annotation. Edit or delete the existing one, or ask an admin to enable "Multiple instances" for this class.`
+    );
+    return true;
+  }
+
   function armCreateMode(type, mode) {
     const ctx = activeContext();
+    if (blockedBySingleInstance(ctx)) return false;
     if (ctx) ctx.editingAnnotationId = null;
     state.pendingCreateType = type;
     state.mode = mode;
     clearSelectedBox();
     setCanvasPointerMode();
     refreshToolbarStates();
+    return true;
   }
 
   function safeParse(raw) {
@@ -1570,7 +1602,7 @@
 
     panel.querySelector("[data-fgx-add-box]")?.addEventListener("click", () => {
       if (state.activeFeatureId == null) return;
-      armCreateMode("box", MODES.ROI);
+      if (!armCreateMode("box", MODES.ROI)) return;
       setStatus(ctx, "Bounding box mode: draw outline ROI.");
       redraw();
     });
@@ -1589,26 +1621,26 @@
 
     panel.querySelector("[data-fgx-add-rect]")?.addEventListener("click", () => {
       if (state.activeFeatureId == null) return;
-      armCreateMode("rect", MODES.ROI);
+      if (!armCreateMode("rect", MODES.ROI)) return;
       setStatus(ctx, "Rectangular segmentation mode.");
       redraw();
     });
 
     panel.querySelector("[data-fgx-add-ellipse]")?.addEventListener("click", () => {
       if (state.activeFeatureId == null) return;
-      armCreateMode("ellipse", MODES.ELLIPSE);
+      if (!armCreateMode("ellipse", MODES.ELLIPSE)) return;
       redraw();
     });
 
     panel.querySelector("[data-fgx-add-pyramid]")?.addEventListener("click", () => {
       if (state.activeFeatureId == null) return;
-      armCreateMode("pyramid", MODES.PYRAMID);
+      if (!armCreateMode("pyramid", MODES.PYRAMID)) return;
       redraw();
     });
 
     panel.querySelector("[data-fgx-add-freeform]")?.addEventListener("click", () => {
       if (state.activeFeatureId == null) return;
-      armCreateMode("polygon", MODES.POLYGON);
+      if (!armCreateMode("polygon", MODES.POLYGON)) return;
       setStatus(ctx, "Freeform segmentation mode: click to add points; click the first point or press Enter to complete.");
       redraw();
     });
@@ -2588,20 +2620,32 @@
     }
     const grid = sanitizeGrid(ctx.payload?.grid?.rows ?? DEFAULT_GRID);
     if (item) ensureMask(item, grid);
+    // After the first shape the pending type is consumed. Drawing again on empty space in a
+    // draw mode must start a NEW annotation, not overwrite the selected one.
+    let pendingType = state.pendingCreateType;
+    if (
+      !pendingType && item && item.roi
+      && (mode === MODES.ROI || mode === MODES.ELLIPSE || mode === MODES.PYRAMID)
+      && !findBoxHit(ctx, point) && !findRegionHit(ctx, point)
+    ) {
+      if (blockedBySingleInstance(ctx)) return;
+      pendingType = mode === MODES.ELLIPSE ? "ellipse"
+        : mode === MODES.PYRAMID ? "pyramid"
+        : (state.lastCreateType === "rect" ? "rect" : "box");
+    }
     const pendingByMode = (
-      (mode === MODES.ROI && state.pendingCreateType === "box")
-      || (mode === MODES.ROI && state.pendingCreateType === "rect")
-      || (mode === MODES.ELLIPSE && state.pendingCreateType === "ellipse")
-      || (mode === MODES.PYRAMID && state.pendingCreateType === "pyramid")
-      || (mode === MODES.POLYGON && state.pendingCreateType === "polygon")
+      (mode === MODES.ROI && (pendingType === "box" || pendingType === "rect"))
+      || (mode === MODES.ELLIPSE && pendingType === "ellipse")
+      || (mode === MODES.PYRAMID && pendingType === "pyramid")
+      || (mode === MODES.POLYGON && pendingType === "polygon")
     );
     let createdPendingItem = false;
     if (pendingByMode && state.activeFeatureId != null) {
       item = createAnnotationItem(ctx, state.activeFeatureId);
-      item._geometryType = state.pendingCreateType;
+      item._geometryType = pendingType;
       item._ellipseRotation = 0;
       ensureMask(item, grid);
-      if (state.pendingCreateType === "polygon") {
+      if (pendingType === "polygon") {
         item.roi = null;
         item.polygon = [];
         item.mask.cells = [];
@@ -2610,6 +2654,7 @@
       setSelectedBox(ctx, item);
       updateAnnotationOptions(ctx);
       refreshAnnotationButtons(ctx);
+      state.lastCreateType = pendingType;
       state.pendingCreateType = null;
       createdPendingItem = true;
     }
@@ -3207,7 +3252,7 @@
       || !allowedToolsForFeature(ctx, state.activeFeatureId).includes(shortcutTool)
     )) return;
 
-    if (key === "u") { state.mode = MODES.ROI; refreshToolbarStates(); setCanvasPointerMode(); setStatus(ctx, "Bounding box mode: draw outline ROI."); event.preventDefault(); return; }
+    if (key === "u") { if (!armCreateMode("box", MODES.ROI)) { event.preventDefault(); return; } setStatus(ctx, "Bounding box mode: draw outline ROI."); event.preventDefault(); return; }
     if (key === "y") { state.mode = MODES.PYRAMID; refreshToolbarStates(); setCanvasPointerMode(); setStatus(ctx, "Pyramid mode."); event.preventDefault(); return; }
     if (key === "i") { enterPolygonEditMode(ctx); setStatus(ctx, "Polygon mode."); event.preventDefault(); return; }
     if (key === "j") { state.mode = MODES.ELLIPSE; refreshToolbarStates(); setCanvasPointerMode(); setStatus(ctx, "Ellipse mode."); event.preventDefault(); return; }

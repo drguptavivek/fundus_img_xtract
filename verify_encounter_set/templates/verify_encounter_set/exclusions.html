@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf_field %}
+
+{% block title %}Excluded Encounter Sets{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0">Excluded encounter sets</h1>
+    <div class="btn-group btn-group-sm">
+      <a class="btn btn-outline-secondary {{ 'active' if not status }}" href="{{ url_for('verify_encounter_set.encounter_exclusions_page') }}">All</a>
+      <a class="btn btn-outline-secondary {{ 'active' if status == 'excluded' }}" href="{{ url_for('verify_encounter_set.encounter_exclusions_page', status='excluded') }}">Excluded</a>
+      <a class="btn btn-outline-secondary {{ 'active' if status == 'restored' }}" href="{{ url_for('verify_encounter_set.encounter_exclusions_page', status='restored') }}">Restored</a>
+    </div>
+  </div>
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr><th>Encounter</th><th>Status</th><th>Reason</th><th>Excluded</th><th>Grades / tasks / images</th><th>Restored</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for row in exclusions %}
+          <tr class="{{ 'table-info' if highlight == row.uuid }}">
+            <td>{{ row.original_encounter_id }}</td>
+            <td><span class="badge {{ 'text-bg-danger' if row.status == 'excluded' else 'text-bg-success' }}">{{ row.status }}</span></td>
+            <td style="max-width: 28rem;">{{ row.reason }}</td>
+            <td class="small">{{ row.excluded_by or '—' }}<br>{{ row.excluded_at | user_datetime }}</td>
+            <td class="small">{{ row.row_counts.get('grades', 0) }} / {{ row.row_counts.get('grading_tasks', 0) }} / {{ row.row_counts.get('encounter_set_images', 0) }}</td>
+            <td class="small">{% if row.restored_at %}{{ row.restored_by or '—' }}<br>{{ row.restored_at | user_datetime }}{% else %}—{% endif %}</td>
+            <td>
+              {% if row.status == 'excluded' %}
+              <form hx-post="{{ url_for('fundus_api.encounter_set_exclusion_restore', exclusion_uuid=row.uuid) }}"
+                    hx-confirm="Restore encounter {{ row.original_encounter_id }} with all its tasks and grades?">
+                {{ csrf_field() }}
+                <button class="btn btn-sm btn-outline-primary" type="submit">Restore</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="text-center text-muted py-4">No excluded encounter sets.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

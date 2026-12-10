@@ -1,0 +1,112 @@
+"""JSON (and HTMX) API for excluding whole EncounterSets from the live system.
+
+See docs/API/encounter-set-exclusions/README.md.
+"""
+from __future__ import annotations
+
+from flask import current_app, jsonify, request, url_for
+from flask_login import current_user, login_required
+
+from db_transaction_manager import get_db_session, transaction_scope
+from encounter_sets.exclusion import (
+    EncounterExclusionError,
+    exclude_encounter,
+    get_exclusion,
+    list_exclusions,
+    preview_exclusion,
+    restore_exclusion,
+)
+from utils.log_sanitize import sanitize_log_value
+
+from . import api_bp
+
+
+def _error(exc: EncounterExclusionError):
+    return jsonify({"success": False, "error": exc.code, "message": str(exc)}), exc.status_code
+
+
+def _payload() -> dict:
+    return request.get_json(silent=True) or request.form.to_dict()
+
+
+def _htmx_redirect(body: dict, status: int, location: str):
+    response = jsonify(body)
+    response.status_code = status
+    if request.headers.get("HX-Request") == "true":
+        response.headers["HX-Redirect"] = location
+    return response
+
+
+@api_bp.route("/encounter-sets/<string:encounter_uuid>/exclusion-preview", methods=["GET"])
+@login_required
+def encounter_set_exclusion_preview(encounter_uuid: str):
+    try:
+        with get_db_session() as db:
+            dto = preview_exclusion(db, user=current_user, encounter_uuid=encounter_uuid)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    return jsonify({"success": True, "preview": dto.to_dict()})
+
+
+@api_bp.route("/encounter-sets/<string:encounter_uuid>/exclusion", methods=["POST"])
+@login_required
+def encounter_set_exclude(encounter_uuid: str):
+    reason = _payload().get("reason")
+    try:
+        with transaction_scope() as db:
+            dto = exclude_encounter(db, user=current_user, encounter_uuid=encounter_uuid, reason=reason)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    current_app.logger.info(
+        "EncounterSet excluded encounter_id=%s exclusion=%s by user_id=%s",
+        dto.original_encounter_id,
+        sanitize_log_value(dto.uuid),
+        current_user.id,
+    )
+    location = url_for("verify_encounter_set.encounter_exclusions_page", highlight=dto.uuid)
+    return _htmx_redirect({"success": True, "exclusion": dto.to_dict(), "redirect_url": location}, 201, location)
+
+
+@api_bp.route("/encounter-set-exclusions", methods=["GET"])
+@login_required
+def encounter_set_exclusions_list():
+    status = (request.args.get("status") or "").strip() or None
+    try:
+        limit = int(request.args.get("limit") or 200)
+    except ValueError:
+        return jsonify({"success": False, "error": "validation_error", "message": "limit must be an integer."}), 400
+    try:
+        with get_db_session() as db:
+            rows = list_exclusions(db, user=current_user, status=status, limit=limit)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    return jsonify({"success": True, "exclusions": [row.to_dict() for row in rows]})
+
+
+@api_bp.route("/encounter-set-exclusions/<string:exclusion_uuid>", methods=["GET"])
+@login_required
+def encounter_set_exclusion_detail(exclusion_uuid: str):
+    try:
+        with get_db_session() as db:
+            dto = get_exclusion(db, user=current_user, exclusion_uuid=exclusion_uuid)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    return jsonify({"success": True, "exclusion": dto.to_dict()})
+
+
+@api_bp.route("/encounter-set-exclusions/<string:exclusion_uuid>/restore", methods=["POST"])
+@login_required
+def encounter_set_exclusion_restore(exclusion_uuid: str):
+    try:
+        with transaction_scope() as db:
+            dto = restore_exclusion(db, user=current_user, exclusion_uuid=exclusion_uuid)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    current_app.logger.info(
+        "EncounterSet restored encounter_id=%s exclusion=%s by user_id=%s",
+        dto.original_encounter_id,
+        sanitize_log_value(dto.uuid),
+        current_user.id,
+    )
+    location = url_for("verify_encounter_set.encounter_exclusions_page", highlight=dto.uuid)
+    return _htmx_redirect({"success": True, "exclusion": dto.to_dict(), "redirect_url": location}, 200, location)

@@ -10,7 +10,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import and_, func, select
+from sqlalchemy import String, and_, cast, exists, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from auth.utils import utcnow
@@ -118,6 +118,7 @@ def _select_exams(db: Session, *, connection_id: int, payload: dict[str, Any], l
             selectinload(RemidioExam.site),
         )
         .filter(RemidioExam.remidio_connection_id == connection_id)
+        .filter(~_exam_is_excluded())
     )
 
     local_exam_ids = payload.get("remidio_exam_row_ids")
@@ -158,6 +159,17 @@ def _select_exams(db: Session, *, connection_id: int, payload: dict[str, Any], l
         )
 
     return query.order_by(RemidioExam.exam_date.asc().nullslast(), RemidioExam.id.asc()).populate_existing().limit(limit).all()
+
+
+def _exam_is_excluded():
+    """Exams whose encounter was excluded must never be re-imported."""
+    from encounter_sets.exclusion import REMIDIO_EXAM
+    from encounter_sets.exclusion.models import EncounterExclusionTombstone
+
+    return exists().where(
+        EncounterExclusionTombstone.source_kind == REMIDIO_EXAM,
+        EncounterExclusionTombstone.source_ref == cast(RemidioExam.id, String),
+    )
 
 
 def _ingest_exam(

@@ -110,6 +110,14 @@ def build_encounter_viewer(db: Session, *, user, encounter_id: int) -> Encounter
             label="View Verification" if encounter.encounter_verified_status == "verified" else "Verify",
             url=url_for("verify_encounter_set.verify_encounter", uuid=encounter.uuid),
         ))
+    from encounter_sets.exclusion import can_exclude_encounter
+
+    if can_exclude_encounter(db, user=user, encounter=encounter):
+        actions.append(ViewerActionDTO(
+            kind="exclude",
+            label="Exclude encounter set",
+            url=url_for("verify_encounter_set.encounter_exclusion_confirm_page", encounter_uuid=encounter.uuid),
+        ))
     capture_date = encounter.capture_date_dt.isoformat() if encounter.capture_date_dt else encounter.capture_date
     return EncounterViewerDTO(
         resource_kind="encounter",

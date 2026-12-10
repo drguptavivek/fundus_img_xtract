@@ -125,6 +125,10 @@
                   href="{{ url_for('verify_remedio.verify_list') }}">Combined Verification</a>
               </li>
               <li>
+                <a class="dropdown-item {{ 'active' if (request.endpoint|default('', true)) == 'verify_encounter_set.encounter_exclusions_page' else '' }}"
+                  href="{{ url_for('verify_encounter_set.encounter_exclusions_page') }}">Excluded Encounter Sets</a>
+              </li>
+              <li>
                 <hr class="dropdown-divider">
               </li>
               <li class="dropdown-item" style="font-weight: 800;">Image Anonymization</li>

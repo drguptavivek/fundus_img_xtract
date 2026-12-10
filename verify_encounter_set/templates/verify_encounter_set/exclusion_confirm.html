@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_forms.html" import csrf_field %}
+
+{% block title %}Exclude Encounter Set{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 760px;">
+  <h1 class="h3 mb-3">Exclude encounter set {{ preview.encounter_id }}</h1>
+
+  <div class="alert alert-warning">
+    The encounter, its images and files, and every grading task, grade, consensus and annotation on it
+    will be moved out of the live system into the exclusion archive. It disappears from grading queues,
+    dashboards and exports immediately, and from analytics after the next scheduled view refresh.
+    It can be restored later from the exclusions list.
+  </div>
+
+  <dl class="row small mb-4">
+    <dt class="col-sm-4">Verification status</dt><dd class="col-sm-8">{{ preview.verified_status or 'pending' }}</dd>
+    <dt class="col-sm-4">Images</dt><dd class="col-sm-8">{{ preview.image_count }}</dd>
+    <dt class="col-sm-4">Grading tasks</dt>
+    <dd class="col-sm-8">
+      {% for state, count in preview.task_states.items() %}<span class="badge text-bg-secondary me-1">{{ state }} × {{ count }}</span>{% else %}None{% endfor %}
+    </dd>
+    <dt class="col-sm-4">Grades</dt><dd class="col-sm-8">{{ preview.row_counts.get('grades', 0) }}</dd>
+    <dt class="col-sm-4">Source records blocked from re-import</dt>
+    <dd class="col-sm-8">{{ preview.source_refs | join(', ') if preview.source_refs else 'None' }}</dd>
+  </dl>
+
+  <form hx-post="{{ url_for('fundus_api.encounter_set_exclude', encounter_uuid=preview.encounter_uuid) }}"
+        hx-target="#exclusion-result" hx-swap="innerHTML">
+    {{ csrf_field() }}
+    <div class="mb-3">
+      <label for="exclusion-reason" class="form-label">Reason <span class="text-danger">*</span></label>
+      <textarea id="exclusion-reason" name="reason" class="form-control" rows="3" maxlength="2000" required
+                placeholder="e.g. Images from several different patients captured under one test record"></textarea>
+    </div>
+    <div id="exclusion-result" class="mb-3"></div>
+    <button type="submit" class="btn btn-danger">Exclude encounter set</button>
+    <a href="javascript:history.back()" class="btn btn-outline-secondary">Cancel</a>
+  </form>
+</div>
+<script>
+document.body.addEventListener('htmx:responseError', function (event) {
+  const target = document.getElementById('exclusion-result');
+  if (!target || !event.detail.elt.closest('form')) return;
+  let message = 'Exclusion failed.';
+  try { message = JSON.parse(event.detail.xhr.responseText).message || message; } catch (e) {}
+  target.innerHTML = '';
+  const alert = document.createElement('div');
+  alert.className = 'alert alert-danger mb-0';
+  alert.textContent = message;
+  target.appendChild(alert);
+});
+</script>
+{% endblock %}

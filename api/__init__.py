@@ -25,3 +25,4 @@ from . import security_incidents
 
 from . import encounter_set_verification
 from . import legacy_zip_inference
+from . import encounter_set_exclusions

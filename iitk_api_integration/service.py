@@ -496,8 +496,23 @@ def _collect_sessions(
     return result
 
 
+def _session_is_excluded(config_id: int, source_session_id: str) -> bool:
+    from encounter_sets.exclusion import IITK_SESSION, excluded_source_refs, iitk_session_ref
+
+    with get_db_session() as db:
+        return bool(excluded_source_refs(db, IITK_SESSION, {iitk_session_ref(config_id, source_session_id)}))
+
+
 def _sync_session(client: IITKClient, runtime: RuntimeConfig, session_dto: IITKSessionDTO) -> dict[str, int]:
     _touch_sync_heartbeat(runtime.id)
+    if _session_is_excluded(runtime.id, session_dto.session_id):
+        LOGGER.info(
+            "IITK session skipped, encounter excluded config_id=%s session_ref=%s",
+            runtime.id,
+            _opaque(session_dto.session_id),
+        )
+        return {"encounters_created": 0, "encounters_updated": 0, "images_created": 0,
+                "images_updated": 0, "images_unchanged": 0, "images_failed": 0}
     inventory = client.list_images(session_dto.session_id)
     _touch_sync_heartbeat(runtime.id)
     clinical_images = tuple(image for image in inventory.images if image.position in POSITION_ORDER)

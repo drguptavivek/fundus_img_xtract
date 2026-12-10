@@ -172,6 +172,7 @@ def test_reviewer_api_lists_and_declines(db_session, core_test_data, authenticat
     assert dto.uuid in [r["uuid"] for r in listing.get_json()["requests"]]
     page = authenticated_client.get("/verify_encounter_set/exclusions")
     assert page.status_code == 200 and b"Exclusion requests from graders" in page.data
+    assert b"js/htmx.min.js" in page.data
 
     declined = make_request_with_auth(
         "POST", f"/api/encounter-set-exclusion-requests/{dto.uuid}/decline",

@@ -29,12 +29,12 @@
             <td style="max-width: 28rem;">{{ req.reason }}</td>
             <td class="small">{{ req.requested_by or '—' }}<br>{{ req.requested_at | user_datetime }}</td>
             <td class="text-end text-nowrap">
-              <form class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_approve', request_uuid=req.uuid) }}"
+              <form method="post" class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_approve', request_uuid=req.uuid) }}"
                     hx-confirm="Exclude EncounterSet {{ req.encounter_id }}? It moves out of grading with all its tasks and grades (restorable).">
                 {{ csrf_field() }}
                 <button class="btn btn-sm btn-danger" type="submit">Approve &amp; exclude</button>
               </form>
-              <form class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_decline', request_uuid=req.uuid) }}"
+              <form method="post" class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_decline', request_uuid=req.uuid) }}"
                     hx-prompt="Why keep this set in grading? (sent to the grader)">
                 {{ csrf_field() }}
                 <button class="btn btn-sm btn-outline-secondary" type="submit">Decline</button>
@@ -64,7 +64,7 @@
             <td class="small">{% if row.restored_at %}{{ row.restored_by or '—' }}<br>{{ row.restored_at | user_datetime }}{% else %}—{% endif %}</td>
             <td>
               {% if row.status == 'excluded' %}
-              <form hx-post="{{ url_for('fundus_api.encounter_set_exclusion_restore', exclusion_uuid=row.uuid) }}"
+              <form method="post" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_restore', exclusion_uuid=row.uuid) }}"
                     hx-confirm="Restore encounter {{ row.original_encounter_id }} with all its tasks and grades?">
                 {{ csrf_field() }}
                 <button class="btn btn-sm btn-outline-primary" type="submit">Restore</button>
@@ -80,4 +80,8 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block page_scripts %}
+<script src="{{ url_for('static', filename='js/htmx.min.js') }}?v={{ config.get('ASSETS_VERSION','') }}" defer></script>
 {% endblock %}

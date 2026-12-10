@@ -293,6 +293,8 @@ def test_exclusion_confirm_page_renders(db_session, core_test_data, authenticate
     page = authenticated_client.get(f"/verify_encounter_set/exclusions/new/{encounter.uuid}")
     assert page.status_code == 200
     assert b"csrf_token" in page.data and b"Exclude encounter set" in page.data
+    # htmx must load, and the form must never fall back to a GET that leaks the CSRF token.
+    assert b"js/htmx.min.js" in page.data and b'<form method="post"' in page.data
 
 
 def _project_encounter(db, core_test_data, role_name, *, grant=True):

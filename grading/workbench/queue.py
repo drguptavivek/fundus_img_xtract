@@ -15,6 +15,8 @@ from sqlalchemy.orm import aliased
 from grading_allocation.constants import capacity_for_role_slot
 from grading_allocation.dashboard import (
     exact_allocation_predicate,
+    exclude_project_encounter_set_tasks,
+    only_project_encounter_set_tasks,
 )
 from grading_allocation.eligibility import (
     eligible_lab_unit_ids,
@@ -28,10 +30,35 @@ from models import (
     LinkedDiseaseGrading,
 )
 from .models import GradingWorkbenchSession, GradingWorkbenchSessionTarget
-from .package_workflow import reconcile_active_packages
+from .package_workflow import (
+    package_open_for_new_work_clause,
+    reconcile_active_packages,
+)
 from .linked_tasks import get_linked_disease_ids
 from tasks.lineage import valid_task_lineage
 from auth.utils import utcnow
+
+
+# Next-work pools. The dashboard lists project-allocated EncounterSet packages
+# in their own panel, so the legacy Start Grading queue must never serve them,
+# and a package session's "save & next" must stay on project packages.
+POOL_LEGACY = "legacy"
+POOL_PROJECT_ENCOUNTER_SET = "project_encounter_set"
+QUEUE_POOLS = frozenset({POOL_LEGACY, POOL_PROJECT_ENCOUNTER_SET})
+
+
+def apply_queue_pool(query, pool: str, task_entity=GradingTask):
+    """Restrict a next-work query to one dashboard pool.
+
+    The legacy pool uses ``exclude_project_encounter_set_tasks``, the same
+    filter as the legacy dashboard counts, so a count and its Start Grading
+    button always draw from the same tasks.
+    """
+    if pool == POOL_LEGACY:
+        return exclude_project_encounter_set_tasks(query, task_entity)
+    if pool == POOL_PROJECT_ENCOUNTER_SET:
+        return only_project_encounter_set_tasks(query, task_entity)
+    raise ValueError(f"Unknown grading queue pool: {pool!r}")
 
 
 def _build_candidate_query(
@@ -112,7 +139,15 @@ def _build_candidate_query(
     return query, labs
 
 
-def select_next_task(db, *, user_id: int, disease_id: int, role_slot: str, lab_unit_id: int | None):
+def select_next_task(
+    db,
+    *,
+    user_id: int,
+    disease_id: int,
+    role_slot: str,
+    lab_unit_id: int | None,
+    pool: str = POOL_LEGACY,
+):
     built = _build_candidate_query(
         db,
         user_id=user_id,
@@ -123,6 +158,7 @@ def select_next_task(db, *, user_id: int, disease_id: int, role_slot: str, lab_u
     if built is None:
         return None
     query, labs = built
+    query = apply_queue_pool(query, pool)
     # Eligibility is decided in SQL rather than by loading the queue and
     # filtering it in Python. The previous shape sorted every eligible row by
     # random(), hydrated it through five joinedloads and walked it; an empty
@@ -214,8 +250,18 @@ def _apply_sql_eligibility(
         if legacy_labs
         else sa_false()
     )
+    # A package task is only offered when its package is still open to this
+    # user in this slot, mirroring ``editable_tasks``; otherwise acquisition
+    # would lease the task and then refuse the package.
+    package_open = or_(
+        GradingTask.encounter_set_package_id.is_(None),
+        package_open_for_new_work_clause(
+            package, role_slot=role_slot, user_id=user_id
+        ),
+    )
     return query.filter(
-        or_(legacy_branch, and_(GradingTask.project_id.is_not(None), exact))
+        or_(legacy_branch, and_(GradingTask.project_id.is_not(None), exact)),
+        package_open,
     )
 
 
@@ -306,6 +352,10 @@ def select_linked_followup_task(
             ~active_lease.exists(),
         )
     )
+    # Linked follow-ups are a legacy-panel action; their counts exclude
+    # project EncounterSet packages on both sides, so selection must too.
+    query = apply_queue_pool(query, POOL_LEGACY, primary_task)
+    query = apply_queue_pool(query, POOL_LEGACY, linked_task)
     for candidate in query.order_by(func.random()).with_for_update(skip_locked=True).yield_per(50):
         if is_user_eligible_for_task(
             db, user_id=user_id, task=candidate, role_slot=role_slot

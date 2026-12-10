@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import and_, exists, false as sa_false, literal, select
+from sqlalchemy.orm import aliased
+
 from auth.utils import utcnow
 from models import (
     Consensus,
@@ -135,6 +138,119 @@ def editable_tasks(
                 continue
         result.extend(scope.tasks)
     return result
+
+
+_PRIOR_STAGE = {"resident2": "resident", "arbitrator": "resident2"}
+
+
+def package_open_for_new_work_clause(package_entity, *, role_slot: str, user_id: int):
+    """SQL mirror of ``editable_tasks`` for packages a user has not yet submitted.
+
+    ``package_entity`` is an ``EncounterSetGradingPackage`` (or alias) already
+    joined into the outer query. True exactly when ``editable_tasks`` would
+    return targets for a grader with no complete submission in ``role_slot``;
+    a package the user already submitted is excluded outright, since revisions
+    reach the workbench through the history path, not the pending queues.
+
+    Queue counts and next-work selection apply this so neither offers a package
+    whose acquisition would fail with "No targets in this package are editable".
+    """
+    if role_slot not in HUMAN_ROLE_SLOTS:
+        return sa_false()
+    submission = aliased(EncounterSetGradingSubmission)
+    own_submission = _exists_from(
+        (submission,),
+        submission.encounter_set_package_id == package_entity.id,
+        submission.role_slot == role_slot,
+        submission.grader_user_id == user_id,
+        submission.is_complete.is_(True),
+    )
+    package_task = aliased(GradingTask)
+    grade = aliased(Grade)
+    other_partial_grader = _exists_from(
+        (package_task, grade),
+        package_task.encounter_set_package_id == package_entity.id,
+        grade.task_id == package_task.id,
+        grade.role_slot == role_slot,
+        grade.grader_user_id != user_id,
+    )
+    conditions = [~own_submission, ~other_partial_grader]
+
+    prior = _PRIOR_STAGE.get(role_slot)
+    if prior is not None:
+        conditions.append(_complete_submission_exists(package_entity, prior))
+
+    # At least one scope must contribute targets, as ``editable_tasks`` only
+    # ever returns tasks reached through ``package.scopes``.
+    scope = aliased(EncounterSetGradingScope)
+    member_task = aliased(GradingTask)
+    has_targets = _exists_from(
+        (member_task,), member_task.encounter_set_scope_id == scope.id
+    )
+    if role_slot == "arbitrator":
+        scope_rule = scope.state == "arbitration"
+    else:
+        scope_task = aliased(GradingTask)
+        consensus = aliased(Consensus)
+        scope_rule = ~_exists_from(
+            (scope_task, consensus),
+            scope_task.encounter_set_scope_id == scope.id,
+            consensus.task_id == scope_task.id,
+            consensus.method == "adjudication",
+        )
+    conditions.append(
+        _exists_from(
+            (scope,),
+            scope.encounter_set_package_id == package_entity.id,
+            has_targets,
+            scope_rule,
+        )
+    )
+    return and_(*conditions)
+
+
+def _exists_from(own, *conditions):
+    """EXISTS over ``own`` entities, correlating every other referenced table.
+
+    Explicit because SQLAlchemy auto-correlation only reaches the immediately
+    enclosing SELECT; nested subqueries would otherwise re-add the outer
+    package/submission tables as uncorrelated FROMs.
+    """
+    return exists(
+        select(literal(1)).select_from(*own).where(*conditions).correlate_except(*own)
+    )
+
+
+def _complete_submission_exists(package_entity, role_slot: str):
+    """SQL form of ``complete_package_submission`` (non-arbitrator stages)."""
+    submission = aliased(EncounterSetGradingSubmission)
+    package_task = aliased(GradingTask)
+    covering_item = aliased(EncounterSetGradingSubmissionItem)
+    uncovered_task = _exists_from(
+        (package_task,),
+        package_task.encounter_set_package_id == package_entity.id,
+        ~_exists_from(
+            (covering_item,),
+            covering_item.submission_id == submission.id,
+            covering_item.task_id == package_task.id,
+        ),
+    )
+    foreign_item = aliased(EncounterSetGradingSubmissionItem)
+    item_task = aliased(GradingTask)
+    has_foreign_item = _exists_from(
+        (foreign_item, item_task),
+        foreign_item.submission_id == submission.id,
+        item_task.id == foreign_item.task_id,
+        item_task.encounter_set_package_id.is_distinct_from(package_entity.id),
+    )
+    return _exists_from(
+        (submission,),
+        submission.encounter_set_package_id == package_entity.id,
+        submission.role_slot == role_slot,
+        submission.is_complete.is_(True),
+        ~uncovered_task,
+        ~has_foreign_item,
+    )
 
 
 def visible_tasks(

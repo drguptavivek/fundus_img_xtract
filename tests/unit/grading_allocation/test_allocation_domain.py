@@ -38,6 +38,7 @@ from models import (
     Disease,
     DiseaseGrading,
     EncounterSetGradingPackage,
+    EncounterSetGradingScope,
     EncounterSetImage,
     Grade,
     GradingTask,
@@ -292,9 +293,19 @@ def test_disease_encounter_set_target_covers_package_image_and_encounter_tasks(
     )
     db_session.add(runtime_package)
     db_session.flush()
+    # Every runtime package has at least one scope; without one no target is
+    # editable, so the queues (correctly) would not offer the package.
+    runtime_scope = EncounterSetGradingScope(
+        encounter_set_package_id=runtime_package.id,
+        scope_disease_id=disease.id,
+        encounter_grading_scheme_id=encounter_scheme.id,
+    )
+    db_session.add(runtime_scope)
+    db_session.flush()
     task = GradingTask(
         patient_encounter_id=encounter.id,
         encounter_set_package_id=runtime_package.id,
+        encounter_set_scope_id=runtime_scope.id,
         disease_id=encounter_scheme.id,
         lab_unit_id=lab.id,
         grading_target_level="encounter",
@@ -314,6 +325,7 @@ def test_disease_encounter_set_target_covers_package_image_and_encounter_tasks(
     image_task = GradingTask(
         encounter_set_image_id=image.id,
         encounter_set_package_id=runtime_package.id,
+        encounter_set_scope_id=runtime_scope.id,
         disease_id=disease.id,
         lab_unit_id=lab.id,
         grading_target_level="image",

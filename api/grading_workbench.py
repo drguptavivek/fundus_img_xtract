@@ -16,10 +16,12 @@ from grading.workbench.service import (
     acquire_package_workbench,
     acquire_revision_workbench,
     acquire_task_workbench,
+    POOL_LEGACY,
     heartbeat_workbench,
     get_submission_history,
     list_active_sessions,
     load_workbench,
+    queue_request_pool,
     release_workbench,
     record_rejected_workbench_submission,
     resume_workbench,
@@ -64,6 +66,7 @@ def acquire_workbench_session():
     try:
         disease_id = int(payload.get("disease_id"))
         lab_unit_id = int(payload["lab_unit_id"]) if payload.get("lab_unit_id") is not None else None
+        pool = str(payload.get("queue") or POOL_LEGACY)
         with transaction_scope() as db:
             workbench, token = acquire_next_workbench(
                 db,
@@ -71,6 +74,7 @@ def acquire_workbench_session():
                 disease_id=disease_id,
                 role_slot=str(payload.get("role_slot") or ""),
                 lab_unit_id=lab_unit_id,
+                pool=pool,
             )
             response = jsonify({"success": True, "workbench": workbench.to_dict(), "session_token": token})
             response.headers["Cache-Control"] = "no-store, private"
@@ -293,6 +297,7 @@ def submit_workbench_session(session_uuid: str):
                             disease_id=int(queue["disease_id"]),
                             role_slot=str(queue["requested_slot"]),
                             lab_unit_id=queue.get("lab_unit_id"),
+                            pool=queue_request_pool(queue),
                         )
                     remember_session_token(
                         next_workbench.lease.session_uuid,

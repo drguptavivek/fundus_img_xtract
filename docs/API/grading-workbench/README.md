@@ -103,7 +103,23 @@ show a right-aligned **Resume grading** action.
 {"disease_id": 4, "role_slot": "resident", "lab_unit_id": 8}
 ```
 
-The lab is optional. Selection, linked/package expansion, configuration
+The lab is optional. `queue` is optional and selects the next-work pool:
+
+- `"legacy"` (default): the dashboard's **Legacy & Image Grading** pool. It
+  never serves tasks of project-owned EncounterSet packages (those are listed
+  in the Project EncounterSet panel), using the same filter as the legacy
+  pending counts, so a count and its Start Grading action agree.
+- `"project_encounter_set"`: only tasks of project-owned EncounterSet packages.
+
+Any other value returns `403` with `"A valid grading queue is required."`.
+In both pools a package task is offered only when its package is still open
+to the caller for that slot (the rules of the package endpoint below), so a
+counted package can always be opened. The chosen pool is stored on the
+session's `queue_request.pool`; `save_next` continues in the same pool, and a
+package session (acquired via the package endpoint) continues in the project
+pool when the package belongs to a project.
+
+Selection, linked/package expansion, configuration
 snapshotting, task locking, and durable lease creation occur in one database
 transaction. Candidate authorization is bulk-resolved before the selected
 task is locked. At most one active session per user/slot and one active lease

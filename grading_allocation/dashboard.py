@@ -8,7 +8,10 @@ from sqlalchemy import and_, case, distinct, exists, func, literal, or_, select,
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.orm import Session, aliased
 
-from grading.workbench.package_workflow import reconcile_active_packages
+from grading.workbench.package_workflow import (
+    package_open_for_new_work_clause,
+    reconcile_active_packages,
+)
 from grading_allocation.constants import (
     AllocationCapacity,
     AllocationScope,
@@ -187,6 +190,11 @@ def _eligible_slot_counts(*, user_id: int, project_ids):
                 ),
                 ~exists(tracker),
                 ~exists(conflicting_grade),
+                # Same gate acquisition enforces, so a counted package (and
+                # the card's first package) can always be opened.
+                package_open_for_new_work_clause(
+                    package, role_slot=slot, user_id=user_id
+                ),
             )
         )
     rows = union_all(*per_slot).subquery()
@@ -289,9 +297,9 @@ def _frozen_package_target(
     )
 
 
-def exclude_project_encounter_set_tasks(query, task_entity=GradingTask):
-    """Exclude project-owned EncounterSet tasks from classical queues."""
-    project_task = (
+def _project_encounter_set_task(task_entity):
+    """EXISTS: the task belongs to a project-owned EncounterSet package."""
+    return exists(
         select(EncounterSetGradingPackage.id)
         .join(
             PatientEncounters,
@@ -303,7 +311,17 @@ def exclude_project_encounter_set_tasks(query, task_entity=GradingTask):
         )
         .correlate(task_entity)
     )
-    return query.filter(~exists(project_task))
+
+
+def exclude_project_encounter_set_tasks(query, task_entity=GradingTask):
+    """Exclude project-owned EncounterSet tasks from classical queues."""
+    return query.filter(~_project_encounter_set_task(task_entity))
+
+
+def only_project_encounter_set_tasks(query, task_entity=GradingTask):
+    """Keep only project-owned EncounterSet tasks (the project package pool)."""
+    return query.filter(_project_encounter_set_task(task_entity))
+
 
 def exclude_unallocated_project_tasks(
     query,

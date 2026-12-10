@@ -16,7 +16,13 @@ from .package_workflow import (
     visible_tasks,
 )
 from .linked_tasks import get_linked_disease_ids, get_primary_disease_id
-from .queue import select_linked_followup_task, select_next_task
+from .queue import (
+    POOL_LEGACY,
+    POOL_PROJECT_ENCOUNTER_SET,
+    QUEUE_POOLS,
+    select_linked_followup_task,
+    select_next_task,
+)
 from .sessions import expire_stale, issue_token, new_session_times
 from .revisions import is_user_eligible_for_revision
 from tasks.lineage import valid_task_lineage
@@ -32,16 +38,24 @@ def acquire_next(
     disease_id: int,
     role_slot: str,
     lab_unit_id: int | None = None,
+    pool: str = POOL_LEGACY,
 ):
     if role_slot not in VALID_SLOTS:
         raise WorkbenchAccessDenied("A valid grading role slot is required.")
+    if pool not in QUEUE_POOLS:
+        raise WorkbenchAccessDenied("A valid grading queue is required.")
     _assert_no_active_session(db, user_id=user_id, role_slot=role_slot)
 
     primary_disease_id = get_primary_disease_id(db, disease_id)
     if primary_disease_id != disease_id:
         disease_id = primary_disease_id
     candidate, effective_slot = _candidate(
-        db, user_id=user_id, disease_id=disease_id, role_slot=role_slot, lab_unit_id=lab_unit_id
+        db,
+        user_id=user_id,
+        disease_id=disease_id,
+        role_slot=role_slot,
+        lab_unit_id=lab_unit_id,
+        pool=pool,
     )
     if candidate is None or isinstance(candidate, str):
         raise NoEligibleWork(candidate or "No eligible grading work is currently available.")
@@ -52,7 +66,12 @@ def acquire_next(
         candidate=candidate,
         user_id=user_id,
         effective_slot=effective_slot,
-        queue_request={"disease_id": disease_id, "lab_unit_id": lab_unit_id, "requested_slot": role_slot},
+        queue_request={
+            "disease_id": disease_id,
+            "lab_unit_id": lab_unit_id,
+            "requested_slot": role_slot,
+            "pool": pool,
+        },
     )
 
 
@@ -169,6 +188,7 @@ def acquire_package(db, *, user_id: int, package_uuid: str, role_slot: str):
             "lab_unit_id": tasks[0].lab_unit_id,
             "requested_slot": role_slot,
             "package_uuid": package.uuid,
+            "pool": package_queue_pool(package),
         },
     )
 
@@ -333,28 +353,39 @@ def _lease_candidate(
     return build_workbench(db, session, tasks), raw_token
 
 
-def _candidate(db, *, user_id, disease_id, role_slot, lab_unit_id):
-    if role_slot == "resident":
-        candidate = select_next_task(
-            db, user_id=user_id, disease_id=disease_id, role_slot="resident2", lab_unit_id=lab_unit_id
+def package_queue_pool(package) -> str:
+    """The next-work pool a package session's "save & next" continues in."""
+    encounter = package.patient_encounter
+    if encounter is not None and encounter.project_id is not None:
+        return POOL_PROJECT_ENCOUNTER_SET
+    return POOL_LEGACY
+
+
+def queue_request_pool(queue_request: dict) -> str:
+    """Pool recorded on a session, with a fallback for pre-pool sessions."""
+    pool = queue_request.get("pool")
+    if pool in QUEUE_POOLS:
+        return pool
+    return POOL_PROJECT_ENCOUNTER_SET if queue_request.get("package_uuid") else POOL_LEGACY
+
+
+def _candidate(db, *, user_id, disease_id, role_slot, lab_unit_id, pool):
+    def select(slot):
+        return select_next_task(
+            db,
+            user_id=user_id,
+            disease_id=disease_id,
+            role_slot=slot,
+            lab_unit_id=lab_unit_id,
+            pool=pool,
         )
+
+    if role_slot in {"resident", "resident2"}:
+        candidate = select("resident2")
         if candidate is not None:
             return candidate, "resident2"
-        return select_next_task(
-            db, user_id=user_id, disease_id=disease_id, role_slot="resident", lab_unit_id=lab_unit_id
-        ), "resident"
-    if role_slot == "resident2":
-        candidate = select_next_task(
-            db, user_id=user_id, disease_id=disease_id, role_slot="resident2", lab_unit_id=lab_unit_id
-        )
-        if candidate is not None:
-            return candidate, "resident2"
-        return select_next_task(
-            db, user_id=user_id, disease_id=disease_id, role_slot="resident", lab_unit_id=lab_unit_id
-        ), "resident"
-    return select_next_task(
-        db, user_id=user_id, disease_id=disease_id, role_slot="arbitrator", lab_unit_id=lab_unit_id
-    ), "arbitrator"
+        return select("resident"), "resident"
+    return select("arbitrator"), "arbitrator"
 
 
 def _target_group(db, *, candidate, user_id, role_slot):

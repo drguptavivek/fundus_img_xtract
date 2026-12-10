@@ -8,7 +8,9 @@ from .acquisition import (
     acquire_package,
     acquire_revision,
     acquire_task,
+    queue_request_pool,
 )
+from .queue import POOL_LEGACY, POOL_PROJECT_ENCOUNTER_SET, QUEUE_POOLS
 from .sessions import expire_stale, heartbeat, list_active, load, release, resume
 from .submission import submit
 from .drafts import save_draft
@@ -34,13 +36,22 @@ def record_rejected_workbench_submission(db, *, user_id: int, session_uuid: str,
     )
 
 
-def acquire_next_workbench(db, *, user_id: int, disease_id: int, role_slot: str, lab_unit_id: int | None = None):
+def acquire_next_workbench(
+    db,
+    *,
+    user_id: int,
+    disease_id: int,
+    role_slot: str,
+    lab_unit_id: int | None = None,
+    pool: str = POOL_LEGACY,
+):
     return acquire_next(
         db,
         user_id=user_id,
         disease_id=disease_id,
         role_slot=role_slot,
         lab_unit_id=lab_unit_id,
+        pool=pool,
     )
 
 

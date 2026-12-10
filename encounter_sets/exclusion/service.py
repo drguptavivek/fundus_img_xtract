@@ -239,6 +239,27 @@ def exclude_encounter(db: Session, *, user, encounter_uuid: str, reason: str | N
     db.add(exclusion)
     db.flush()
 
+    # Lock packages and tasks (in the order the submit path takes them) so a
+    # concurrent grade submission cannot add rows after the snapshot.
+    from models import EncounterSetGradingPackage, EncounterSetImage, GradingTask
+
+    db.execute(
+        select(EncounterSetGradingPackage.id)
+        .where(EncounterSetGradingPackage.patient_encounter_id == encounter.id)
+        .order_by(EncounterSetGradingPackage.id)
+        .with_for_update()
+    ).all()
+    image_ids = select(EncounterSetImage.id).where(EncounterSetImage.patient_encounter_id == encounter.id)
+    db.execute(
+        select(GradingTask.id)
+        .where(
+            (GradingTask.patient_encounter_id == encounter.id)
+            | (GradingTask.encounter_set_image_id.in_(image_ids))
+        )
+        .order_by(GradingTask.id)
+        .with_for_update()
+    ).all()
+
     plan = archive.plan_encounter_archive(db, encounter.id)
     _invalidate_sessions(db, plan, now)
     snapshots = archive.snapshot_rows(db, plan)

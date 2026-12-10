@@ -293,3 +293,85 @@ def test_exclusion_confirm_page_renders(db_session, core_test_data, authenticate
     page = authenticated_client.get(f"/verify_encounter_set/exclusions/new/{encounter.uuid}")
     assert page.status_code == 200
     assert b"csrf_token" in page.data and b"Exclude encounter set" in page.data
+
+
+def _project_encounter(db, core_test_data, role_name, *, grant=True):
+    from uuid import uuid4
+
+    from auth.security import hash_password
+    from data_authorization.models import LAB_UNIT_SCOPE, ProjectRoleGrant
+    from models import Project, Role, User
+    from project_configuration.models import ProjectLabUnit
+    from tests.helpers.test_factories import TestDataFactory
+
+    suffix = uuid4().hex[:8]
+    lab = db.merge(core_test_data["lab_unit"])
+    project = Project(title=f"Exclusion project {suffix}", code=f"excl_{suffix}", active=True)
+    db.add(project)
+    db.flush()
+    db.add(ProjectLabUnit(project_id=project.id, lab_unit_id=lab.id, active=True))
+    encounter = TestDataFactory.create_patient_encounter(db, lab_unit_id=lab.id, patient_id=f"EXCL-{suffix}")
+    encounter.is_set_based = True
+    encounter.project_id = project.id
+    user = User(username=f"excl_{role_name}_{suffix}", password_hash=hash_password("Test@2026"), is_active=True)
+    db.add(user)
+    db.flush()
+    if grant:
+        role = db.query(Role).filter_by(name=role_name).one()
+        db.add(ProjectRoleGrant(project_id=project.id, user_id=user.id, role_id=role.id,
+                                scope_type=LAB_UNIT_SCOPE, lab_unit_id=lab.id, active=True))
+    db.flush()
+    return encounter, user
+
+
+@pytest.mark.parametrize("role_name", ["project_pi", "project_admin", "data_manager"])
+def test_project_role_grant_can_exclude(db_session, core_test_data, files_root, role_name):
+    encounter, user = _project_encounter(db_session, core_test_data, role_name)
+    dto = exclude_encounter(db_session, user=user, encounter_uuid=encounter.uuid, reason="Mixed patients")
+    assert dto.project_id == encounter.project_id
+    assert [row.uuid for row in list_exclusions(db_session, user=user)] == [dto.uuid]
+    restore_exclusion(db_session, user=user, exclusion_uuid=dto.uuid)
+
+
+def test_project_role_without_permission_cannot_exclude(db_session, core_test_data, files_root):
+    encounter, user = _project_encounter(db_session, core_test_data, "collaborator")
+    with pytest.raises(ExclusionNotFound):
+        exclude_encounter(db_session, user=user, encounter_uuid=encounter.uuid, reason="x")
+
+
+def test_excluded_remidio_exam_is_not_selected_for_reimport_until_restored(db_session, core_test_data, admin_user, files_root):
+    from models import RemidioConnection, RemidioExam, RemidioImage
+    from remidio_api_integration.ingest import _select_exams
+
+    encounter, _package, _tasks, _users, image, _folder = _graded_encounter(db_session, core_test_data, files_root)
+    connection = RemidioConnection(
+        name="exclusion test", base_url="https://example.invalid", client_name="c",
+        client_identification_token_encrypted="x", email_encrypted="x", password_encrypted="x", secret_salt="s",
+    )
+    db_session.add(connection)
+    db_session.flush()
+    exam = RemidioExam(remidio_connection_id=connection.id, remidio_exam_id="EXAM-1", pull_source="test",
+                       patient_encounter_id=encounter.id)
+    db_session.add(exam)
+    db_session.flush()
+    remidio_image = RemidioImage(remidio_exam_id=exam.id, remidio_image_id="IMG-1", encounter_set_image_id=image.id)
+    db_session.add(remidio_image)
+    db_session.flush()
+    exam_id, remidio_image_id, image_id = exam.id, remidio_image.id, image.id
+
+    assert _select_exams(db_session, connection_id=connection.id, payload={}, limit=10) == []
+
+    dto = exclude_encounter(db_session, user=admin_user, encounter_uuid=encounter.uuid, reason="x")
+    db_session.expire_all()
+    assert db_session.get(RemidioExam, exam_id).patient_encounter_id is None
+    assert db_session.get(RemidioImage, remidio_image_id).encounter_set_image_id is None
+    # Without the tombstone this exam would now look pending and be re-imported.
+    assert _select_exams(db_session, connection_id=connection.id, payload={}, limit=10) == []
+    assert _select_exams(db_session, connection_id=connection.id, payload={"remidio_exam_row_ids": [exam_id], "pending_only": False}, limit=10) == []
+
+    restore_exclusion(db_session, user=admin_user, exclusion_uuid=dto.uuid)
+    db_session.expire_all()
+    assert db_session.get(RemidioExam, exam_id).patient_encounter_id == encounter.id
+    assert db_session.get(RemidioImage, remidio_image_id).encounter_set_image_id == image_id
+    assert _select_exams(db_session, connection_id=connection.id, payload={}, limit=10) == []
+    assert [e.id for e in _select_exams(db_session, connection_id=connection.id, payload={"pending_only": False}, limit=10)] == [exam_id]

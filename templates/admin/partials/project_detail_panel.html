@@ -587,6 +587,8 @@
           </div>
           {% if dr_dme.blocking_reasons %}
           <div class="alert alert-warning py-2 mt-3 mb-0"><ul class="mb-0">{% for reason in dr_dme.blocking_reasons %}<li>{{ reason }}</li>{% endfor %}</ul></div>
+          {% elif dr_dme.notices %}
+          <div class="alert alert-info py-2 mt-3 mb-0 small"><ul class="mb-0">{% for notice in dr_dme.notices %}<li>{{ notice }}</li>{% endfor %}</ul></div>
           {% endif %}
         </form>
       </div>

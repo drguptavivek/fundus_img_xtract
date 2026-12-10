@@ -74,3 +74,59 @@ def test_manual_job_uses_scalar_encounter_snapshot_after_session_closes(monkeypa
     assert item.source_uuid == "encounter-uuid"
     assert item.task_id is None
     assert queued[0][0][1:] == ("job-token", [42])
+
+
+class _SequenceDb:
+    """Return queued results for workflow_context's three execute() calls."""
+
+    def __init__(self, *results):
+        self._results = list(results)
+
+    def execute(self, _statement):
+        value = self._results.pop(0)
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: value,
+            scalars=lambda: SimpleNamespace(all=lambda: value),
+        )
+
+
+def _context_without_dr_profile(monkeypatch, supporting=None):
+    integration = SimpleNamespace(
+        ai_model_id=3,
+        ai_model=SimpleNamespace(name="MadhuNetrAI", version="1"),
+        is_enabled=True,
+        api_base_url="https://example.test",
+        access_token_encrypted=b"secret",
+    )
+    targets = [
+        SimpleNamespace(target_key="dr", disease_id=11),
+        SimpleNamespace(target_key="dme", disease_id=12),
+    ]
+    monkeypatch.setattr(
+        encounter_service,
+        "_project_capabilities",
+        lambda _db, _project_id: supporting or {},
+    )
+    db = _SequenceDb(integration, None, targets)
+    return encounter_service.workflow_context(db, 2)
+
+
+def test_dr_dme_allowed_without_image_level_dr_profile(monkeypatch):
+    context = _context_without_dr_profile(monkeypatch)
+
+    assert context["manual_capable"] is True
+    assert context["automatic_capable"] is True
+    assert context["blocking_reasons"] == []
+    assert context["automatic_blocking_reasons"] == []
+    assert context["notices"]
+
+
+def test_dr_dme_fully_capable_with_image_level_dr_profile(monkeypatch):
+    context = _context_without_dr_profile(
+        monkeypatch, supporting={(11, "encounter_set"): {"Remidio DR"}}
+    )
+
+    assert context["manual_capable"] is True
+    assert context["automatic_capable"] is True
+    assert context["notices"] == []
+    assert context["supporting_profiles"] == ["Remidio DR"]

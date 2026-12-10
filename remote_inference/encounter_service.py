@@ -76,9 +76,17 @@ def workflow_context(db, project_id: int) -> dict[str, Any]:
     capabilities = _project_capabilities(db, project_id)
     dr_target = next((target for target in targets if target.target_key == "dr"), None)
     supporting_profiles = capabilities.get((dr_target.disease_id, "encounter_set"), set()) if dr_target else set()
-    if dr_target is not None and not supporting_profiles:
-        blockers.append("One active project profile must support image-level DR EncounterSet tasks.")
+    # DR + DME screening (manual and automatic) must work regardless of how the
+    # project's profiles are configured: results are stored on standalone
+    # image-level AI tasks (task_source="madhunetra_dr_dme"), the same way
+    # legacy WAI runs are. A missing DR profile is informational only.
     automatic_blockers = list(blockers)
+    notices: list[str] = []
+    if dr_target is not None and not supporting_profiles:
+        notices.append(
+            "No active project profile grades DR at image level for EncounterSets; "
+            "AI results are stored as standalone AI grades."
+        )
     return {
         "workflow_key": WORKFLOW_KEY,
         "execution_scope": "encounter",
@@ -99,6 +107,7 @@ def workflow_context(db, project_id: int) -> dict[str, Any]:
         "capable": not blockers,
         "blocking_reasons": blockers,
         "automatic_blocking_reasons": automatic_blockers,
+        "notices": notices,
     }
 
 

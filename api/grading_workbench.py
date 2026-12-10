@@ -351,3 +351,32 @@ def _generation() -> int:
 
 def _error(exc: WorkbenchError):
     return jsonify({"success": False, "error": exc.to_dict()}), exc.status_code
+
+
+@api_bp.route("/grading/workbench/sessions/<string:session_uuid>/exclusion-request", methods=["POST"])
+@roles_required(*GRADING_ROLES)
+@grading_reauth_gate
+def request_workbench_exclusion(session_uuid: str):
+    """Flag this grading set for exclusion review and release the session.
+
+    See docs/API/encounter-set-exclusions/README.md (grader requests).
+    """
+    from encounter_sets.exclusion import EncounterExclusionError, clear_notification_caches, request_exclusion_from_workbench
+
+    reason = (request.get_json(silent=True) or {}).get("reason")
+    try:
+        with transaction_scope() as db:
+            dto, notified = request_exclusion_from_workbench(
+                db,
+                session_uuid=session_uuid,
+                user_id=current_user.id,
+                raw_token=_token(),
+                token_generation=_generation(),
+                reason=reason,
+            )
+    except WorkbenchError as exc:
+        return _error(exc)
+    except EncounterExclusionError as exc:
+        return jsonify({"success": False, "error": {"code": exc.code, "message": str(exc)}}), exc.status_code
+    clear_notification_caches(notified)
+    return jsonify({"success": True, "request": dto.to_dict(), "dashboard_url": url_for("grading.index")}), 201

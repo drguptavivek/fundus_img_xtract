@@ -79,3 +79,41 @@ class EncounterExclusionTombstone(Base):
     __table_args__ = (
         UniqueConstraint("source_kind", "source_ref", name="uq_encounter_exclusion_tombstones_source"),
     )
+
+
+class EncounterExclusionRequest(Base):
+    """A grader's request that reviewers exclude the EncounterSet behind a grading set.
+
+    Ids are plain integers, not foreign keys: approving the request archives the
+    encounter and its packages, and the request must outlive them.
+    """
+
+    __tablename__ = "encounter_exclusion_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    uuid: Mapped[str] = mapped_column(String(36), nullable=False, unique=True, default=lambda: str(uuid4()))
+    patient_encounter_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    encounter_uuid: Mapped[str] = mapped_column(String(36), nullable=False)
+    encounter_set_package_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    package_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    lab_unit_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    role_slot: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending", index=True)
+    requested_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exclusion_id: Mapped[int | None] = mapped_column(ForeignKey("encounter_exclusions.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','approved','declined')", name="ck_encounter_exclusion_requests_status"),
+        Index(
+            "uq_encounter_exclusion_requests_pending_encounter",
+            "patient_encounter_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )

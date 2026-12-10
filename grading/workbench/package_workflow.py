@@ -174,7 +174,11 @@ def package_open_for_new_work_clause(package_entity, *, role_slot: str, user_id:
         grade.role_slot == role_slot,
         grade.grader_user_id != user_id,
     )
-    conditions = [~own_submission, ~other_partial_grader]
+    # A grader asked reviewers to exclude this EncounterSet: pause it for everyone.
+    from encounter_sets.exclusion.requests import pending_request_exists_clause
+
+    paused = pending_request_exists_clause(package_entity.patient_encounter_id)
+    conditions = [~own_submission, ~other_partial_grader, ~paused]
 
     prior = _PRIOR_STAGE.get(role_slot)
     if prior is not None:

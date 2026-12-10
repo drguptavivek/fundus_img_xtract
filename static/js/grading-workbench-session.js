@@ -631,6 +631,37 @@
     }
   });
 
+  const exclusionDialog = root.querySelector('[data-exclusion-dialog]');
+  const exclusionButton = root.querySelector('[data-request-exclusion]');
+  if (exclusionDialog && exclusionButton) {
+    const reasonInput = exclusionDialog.querySelector('[data-exclusion-reason]');
+    const errorBox = exclusionDialog.querySelector('[data-exclusion-error]');
+    const submitButton = exclusionDialog.querySelector('[data-exclusion-submit]');
+    exclusionButton.addEventListener('click', () => {
+      errorBox.classList.add('d-none');
+      exclusionDialog.showModal();
+      reasonInput.focus();
+    });
+    exclusionDialog.querySelector('[data-exclusion-cancel]').addEventListener('click', () => exclusionDialog.close());
+    exclusionDialog.querySelector('[data-exclusion-form]').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const reason = reasonInput.value.trim();
+      if (!reason) { reasonInput.focus(); return; }
+      submitButton.disabled = true;
+      try {
+        await api(`/api/grading/workbench/sessions/${sessionUuid}/exclusion-request`, {
+          method: 'POST',
+          body: JSON.stringify({reason}),
+        });
+        window.location.assign(config.dashboardUrl);
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.classList.remove('d-none');
+        submitButton.disabled = false;
+      }
+    });
+  }
+
   root.querySelector('[data-release-workbench]').addEventListener('click', async () => {
     try {
       await api(`/api/grading/workbench/sessions/${sessionUuid}/release`, {method: 'POST', body: '{}'});

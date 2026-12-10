@@ -9,6 +9,10 @@ from flask_login import current_user, login_required
 
 from db_transaction_manager import get_db_session, transaction_scope
 from encounter_sets.exclusion import (
+    approve_request,
+    clear_notification_caches,
+    decline_request,
+    list_requests,
     EncounterExclusionError,
     exclude_encounter,
     get_exclusion,
@@ -110,3 +114,47 @@ def encounter_set_exclusion_restore(exclusion_uuid: str):
     )
     location = url_for("verify_encounter_set.encounter_exclusions_page", highlight=dto.uuid)
     return _htmx_redirect({"success": True, "exclusion": dto.to_dict(), "redirect_url": location}, 200, location)
+
+
+# --- grader-raised exclusion requests (reviewer side) --------------------------
+
+def _note() -> str | None:
+    return _payload().get("note") or request.headers.get("HX-Prompt")
+
+
+@api_bp.route("/encounter-set-exclusion-requests", methods=["GET"])
+@login_required
+def encounter_set_exclusion_requests_list():
+    status = (request.args.get("status") if "status" in request.args else "pending") or None
+    try:
+        with get_db_session() as db:
+            rows = list_requests(db, user=current_user, status=status)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    return jsonify({"success": True, "requests": [row.to_dict() for row in rows]})
+
+
+@api_bp.route("/encounter-set-exclusion-requests/<string:request_uuid>/approve", methods=["POST"])
+@login_required
+def encounter_set_exclusion_request_approve(request_uuid: str):
+    try:
+        with transaction_scope() as db:
+            dto, notified = approve_request(db, user=current_user, request_uuid=request_uuid, note=_note())
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    clear_notification_caches(notified)
+    location = url_for("verify_encounter_set.encounter_exclusions_page", highlight=dto.exclusion_uuid)
+    return _htmx_redirect({"success": True, "request": dto.to_dict(), "redirect_url": location}, 200, location)
+
+
+@api_bp.route("/encounter-set-exclusion-requests/<string:request_uuid>/decline", methods=["POST"])
+@login_required
+def encounter_set_exclusion_request_decline(request_uuid: str):
+    try:
+        with transaction_scope() as db:
+            dto, notified = decline_request(db, user=current_user, request_uuid=request_uuid, note=_note())
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    clear_notification_caches(notified)
+    location = url_for("verify_encounter_set.encounter_exclusions_page")
+    return _htmx_redirect({"success": True, "request": dto.to_dict(), "redirect_url": location}, 200, location)

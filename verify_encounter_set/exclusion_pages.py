@@ -5,7 +5,13 @@ from flask import abort, render_template, request
 from flask_login import current_user, login_required
 
 from db_transaction_manager import get_db_session
-from encounter_sets.exclusion import ExclusionNotFound, EncounterExclusionError, list_exclusions, preview_exclusion
+from encounter_sets.exclusion import (
+    EncounterExclusionError,
+    ExclusionNotFound,
+    list_exclusions,
+    list_requests,
+    preview_exclusion,
+)
 
 from . import bp
 
@@ -17,11 +23,13 @@ def encounter_exclusions_page():
     try:
         with get_db_session() as db:
             exclusions = list_exclusions(db, user=current_user, status=status)
+            pending_requests = list_requests(db, user=current_user, status="pending")
     except EncounterExclusionError:
         abort(400)
     return render_template(
         "verify_encounter_set/exclusions.html",
         exclusions=exclusions,
+        pending_requests=pending_requests,
         status=status,
         highlight=request.args.get("highlight"),
     )

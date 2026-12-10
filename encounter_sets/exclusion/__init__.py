@@ -31,3 +31,23 @@ __all__ = [
     "preview_exclusion",
     "restore_exclusion",
 ]
+
+from .requests import (  # noqa: E402
+    ExclusionRequestDTO,
+    GraderExclusionRequestDTO,
+    approve_request,
+    clear_notification_caches,
+    decline_request,
+    list_requests,
+    request_exclusion_from_workbench,
+)
+
+__all__ += [
+    "ExclusionRequestDTO",
+    "GraderExclusionRequestDTO",
+    "approve_request",
+    "clear_notification_caches",
+    "decline_request",
+    "list_requests",
+    "request_exclusion_from_workbench",
+]

@@ -200,6 +200,12 @@ An accepted final submission clears the draft atomically with grade creation.
 Releases all leased targets without creating grades. Expired sessions are also
 released by the expiry service.
 
+### `POST /api/grading/workbench/sessions/{session_uuid}/exclusion-request`
+
+Package sessions only. Body `{"reason": "..."}`. Flags the grading set for exclusion review, releases the
+session, and pauses the set for all graders until a reviewer decides. Returns `201`. See
+[Encounter Set Exclusions API: grader exclusion requests](../encounter-set-exclusions/README.md#grader-exclusion-requests).
+
 ### `POST /api/grading/workbench/sessions/{session_uuid}/submit`
 
 ```json

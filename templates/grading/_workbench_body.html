@@ -29,6 +29,12 @@
               title="Restore grading view" aria-label="Restore grading view" aria-pressed="true">
         <i class="fa-solid fa-compress" aria-hidden="true" data-workbench-expand-icon></i>
       </button>
+      {% if workbench.lease.workflow == 'package' %}
+      <button class="btn btn-sm btn-outline-warning" type="button" data-request-exclusion
+              title="Ask reviewers to exclude this grading set" aria-label="Request exclusion of this grading set">
+        <i class="fa-solid fa-flag" aria-hidden="true"></i><span class="gwb-nav-label ms-1">Request exclusion</span>
+      </button>
+      {% endif %}
       <button class="btn btn-sm btn-outline-danger" type="button" data-release-workbench title="Release this package" aria-label="Release this package">
         <i class="fa-solid fa-unlock" aria-hidden="true"></i><span class="gwb-nav-label ms-1">Release</span>
       </button>
@@ -39,6 +45,25 @@
   </header>
 
   <div class="alert py-2 d-none" role="status" aria-live="polite" data-workbench-message></div>
+  {% if workbench.lease.workflow == 'package' %}
+  <dialog class="border-0 rounded-3 shadow p-0" style="max-width: 32rem; width: 95vw;" data-exclusion-dialog aria-labelledby="gwb-exclusion-title">
+    <form method="dialog" class="p-3" data-exclusion-form>
+      <h2 class="h5" id="gwb-exclusion-title">Request exclusion of this grading set</h2>
+      <p class="small text-muted mb-2">
+        Use this when the set should not be graded at all, for example images from different people or the wrong eye set.
+        A project admin or data manager will review it. The set is paused for all graders until then, and you return to the dashboard.
+      </p>
+      <label class="form-label" for="gwb-exclusion-reason">Reason <span class="text-danger">*</span></label>
+      <textarea class="form-control mb-2" id="gwb-exclusion-reason" rows="3" maxlength="2000" required data-exclusion-reason
+                placeholder="e.g. The images belong to different individuals"></textarea>
+      <div class="alert alert-danger py-2 d-none" role="alert" data-exclusion-error></div>
+      <div class="d-flex justify-content-end gap-2">
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-exclusion-cancel>Cancel</button>
+        <button class="btn btn-sm btn-warning" type="submit" data-exclusion-submit>Send request</button>
+      </div>
+    </form>
+  </dialog>
+  {% endif %}
   <div class="gwb-submit-overlay d-none" role="status" aria-live="assertive" aria-busy="true" data-workbench-submit-overlay>
     <div class="card border-0 shadow-lg text-center p-4">
       <div class="gwb-loader-mark" aria-hidden="true">
@@ -451,4 +476,4 @@ window.currentSlot = {{ workbench.lease.role_slot|tojson }};
 <script src="{{ url_for('static', filename='js/feature-geometry-colors.js', v=annotation_assets_version) }}"></script>
 <script src="{{ url_for('static', filename='js/feature-geometry-draft.js', v=annotation_assets_version) }}"></script>
 <script src="{{ url_for('static', filename='js/feature-geometry-editor.js', v=annotation_assets_version) }}"></script>
-<script src="{{ url_for('static', filename='js/grading-workbench-session.js', v=(config.get('ASSETS_VERSION','') ~ '-workbench-session-v6-token-refresh')) }}"></script>
+<script src="{{ url_for('static', filename='js/grading-workbench-session.js', v=(config.get('ASSETS_VERSION','') ~ '-workbench-session-v7-exclusion-request')) }}"></script>

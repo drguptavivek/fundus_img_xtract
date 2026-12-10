@@ -171,6 +171,10 @@ def acquire_package(db, *, user_id: int, package_uuid: str, role_slot: str):
     )
     if package is None:
         raise NoEligibleWork("EncounterSet grading package not found.")
+    from encounter_sets.exclusion.requests import package_is_paused
+
+    if package_is_paused(db, package):
+        raise NoEligibleWork("This grading set is paused while an exclusion request is reviewed.")
     reconcile_package_state(db, package)
     tasks = editable_tasks(package, role_slot, user_id)
     if not tasks:

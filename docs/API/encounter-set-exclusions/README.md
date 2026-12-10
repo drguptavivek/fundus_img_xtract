@@ -109,3 +109,57 @@ curl -X POST https://<host>/api/encounter-sets/<encounter_uuid>/exclusion \
 
 The downgrade migration refuses to drop these tables while any encounter is still excluded, because the
 archive is the only copy.
+
+## Grader exclusion requests
+
+Graders cannot exclude anything themselves, and they only ever see their grading set (package), never the
+EncounterSet behind it. From the grading workbench they can **Request exclusion** with a reason:
+
+- The request is stored in `encounter_exclusion_requests` (status `pending`, `approved`, `declined`).
+- The grader's workbench session is released and the grader returns to the dashboard.
+- **All of the encounter's packages are paused while the request is pending.** Grading queues
+  (`package_open_for_new_work_clause`) skip them for every slot, and direct package acquisition returns
+  `409 no_eligible_work`.
+- Reviewers in scope (admin, lab `data_manager`, project `project_pi` / `project_admin` / `data_manager`) get an
+  in-app notification. If no scoped reviewer exists, global admins are notified.
+- **Approve** runs the normal exclusion above; the request records the exclusion. **Decline** needs a note, which
+  is sent to the grader, and the packages return to the queues.
+- Any direct exclusion of the encounter also marks its pending request approved.
+
+### `POST /api/grading/workbench/sessions/<session_uuid>/exclusion-request`
+
+Grader endpoint (roles `ophthalmologist` or `field_ophthalmologist`; grading re-auth gate applies).
+Headers: `X-CSRFToken`, `X-Workbench-Token`, `X-Workbench-Generation` (same as release/submit).
+Body: `{"reason": "Images belong to different individuals"}` (required, max 2000).
+
+- `201` `{"success": true, "request": {"uuid": "...", "status": "pending", "requested_at": "...", "already_pending": false}, "dashboard_url": "/grading/"}`.
+  If the set already has a pending request, the session is still released and that request is returned with
+  `already_pending: true`.
+- `400` `{"success": false, "error": {"code": "validation_error", "message": "..."}}`: no reason, or not a package session.
+- `404` `not_found`: session not active or not yours. Stale token: the usual workbench token error.
+
+### `GET /api/encounter-set-exclusion-requests?status=pending|approved|declined`
+
+Reviewer list, scoped like exclusions. `status` defaults to `pending`; pass an empty `status=` for all.
+
+```json
+{"success": true, "requests": [{
+  "uuid": "...", "status": "pending", "encounter_id": 3447, "encounter_uuid": "...", "package_id": 3424,
+  "project_id": 3, "lab_unit_id": 1, "role_slot": "resident", "reason": "...",
+  "requested_by": "grader1", "requested_at": "...", "reviewed_by": null, "reviewed_at": null,
+  "review_note": null, "exclusion_uuid": null
+}]}
+```
+
+### `POST /api/encounter-set-exclusion-requests/<request_uuid>/approve`
+
+Optional `{"note": "..."}` (or `HX-Prompt` header). Runs the exclusion; returns `200` with the request
+(`status: approved`, `exclusion_uuid`). HTMX: `HX-Redirect` to the exclusions page.
+
+### `POST /api/encounter-set-exclusion-requests/<request_uuid>/decline`
+
+Required `{"note": "..."}` (or `HX-Prompt` header, as the page's Decline button sends). Returns `200` with
+`status: declined`. Both actions return `409 conflict` if the request is no longer pending.
+
+The **Verify → Excluded Encounter Sets** page lists pending requests above the exclusions, with Approve & exclude
+and Decline buttons and a link to the encounter viewer.

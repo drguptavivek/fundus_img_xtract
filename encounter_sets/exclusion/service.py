@@ -239,6 +239,10 @@ def exclude_encounter(db: Session, *, user, encounter_uuid: str, reason: str | N
     db.add(exclusion)
     db.flush()
 
+    from .requests import resolve_pending_on_exclusion
+
+    resolve_pending_on_exclusion(db, encounter_id=encounter.id, exclusion_id=exclusion.id, user_id=user.id, now=now)
+
     # Lock packages and tasks (in the order the submit path takes them) so a
     # concurrent grade submission cannot add rows after the snapshot.
     from models import EncounterSetGradingPackage, EncounterSetImage, GradingTask

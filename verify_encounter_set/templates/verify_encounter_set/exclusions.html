@@ -13,6 +13,40 @@
       <a class="btn btn-outline-secondary {{ 'active' if status == 'restored' }}" href="{{ url_for('verify_encounter_set.encounter_exclusions_page', status='restored') }}">Restored</a>
     </div>
   </div>
+  {% if pending_requests %}
+  <div class="card shadow-sm border-warning mb-4">
+    <div class="card-header bg-warning-subtle fw-semibold">Exclusion requests from graders ({{ pending_requests | length }} pending)</div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead class="table-light">
+          <tr><th>Encounter</th><th>Grading stage</th><th>Grader reason</th><th>Requested</th><th class="text-end">Decision</th></tr>
+        </thead>
+        <tbody>
+        {% for req in pending_requests %}
+          <tr>
+            <td><a href="{{ url_for('analytics.view_encounter', encounter_id=req.encounter_id) }}" target="_blank" rel="noopener">EncounterSet {{ req.encounter_id }}</a></td>
+            <td>{{ req.role_slot or '—' }}</td>
+            <td style="max-width: 28rem;">{{ req.reason }}</td>
+            <td class="small">{{ req.requested_by or '—' }}<br>{{ req.requested_at | user_datetime }}</td>
+            <td class="text-end text-nowrap">
+              <form class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_approve', request_uuid=req.uuid) }}"
+                    hx-confirm="Exclude EncounterSet {{ req.encounter_id }}? It moves out of grading with all its tasks and grades (restorable).">
+                {{ csrf_field() }}
+                <button class="btn btn-sm btn-danger" type="submit">Approve &amp; exclude</button>
+              </form>
+              <form class="d-inline" hx-post="{{ url_for('fundus_api.encounter_set_exclusion_request_decline', request_uuid=req.uuid) }}"
+                    hx-prompt="Why keep this set in grading? (sent to the grader)">
+                {{ csrf_field() }}
+                <button class="btn btn-sm btn-outline-secondary" type="submit">Decline</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
   <div class="card shadow-sm">
     <div class="table-responsive">
       <table class="table table-hover align-middle mb-0">

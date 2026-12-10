@@ -122,6 +122,22 @@ For each target inside the package, verification creates or reuses a `grading_ta
 - `disease_id` pointing to the grading scheme
 - `task_source` such as `profile_package` or `profile_default`
 
+### Graded packages are frozen
+
+Once any person has graded or submitted a package (a `resident`, `resident2`,
+`arbitrator` or `review` grade on one of its tasks, or any package
+submission), task creation never adds, adopts or scope-attaches a target to
+it. Stage completeness is judged against every package target, so a target
+added after the resident stage was submitted could never be covered and
+Resident 2 could never open the package. A skipped target is logged and
+recorded in `metadata_json.skipped_late_targets` (`disease_id`,
+`target_level`, `image_id`, `encounter_id`, `existing_task_id`, `skipped_at`).
+
+Packages that had already been stranded this way (live 560/645/646) were
+repaired by migration `aac5cf96157b`, which detaches ungraded late targets
+not covered by the complete resident submission and records them in
+`metadata_json.detached_late_targets`; its downgrade re-attaches them.
+
 Current task uniqueness also deduplicates by image/encounter plus grading scheme. That means two packages using the same scheme for the same target will not produce duplicate grading tasks.
 
 Pre-verification Wadhwani inference creates or reuses image-scoped `grading_tasks` with:

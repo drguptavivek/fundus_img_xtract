@@ -1,14 +1,19 @@
 """EncounterSet grading task creation shared by verification and background jobs."""
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 
 from sqlalchemy import func, or_
-from models import Disease, EncounterSetGradingPackage, EncounterSetGradingScope, EncounterSetImage, GradingTask, PatientEncounters
+from auth.utils import utcnow
+from models import Disease, EncounterSetGradingPackage, EncounterSetGradingScope, EncounterSetGradingSubmission, EncounterSetImage, Grade, GradingTask, PatientEncounters
 from encounter_sets.grading_policy import EncounterSetPackagePolicyDTO, EncounterSetScopePolicyDTO, freeze_policy_snapshot, package_policy_from_model
 from upload_profiles.models import PatientEncounterTargetDisease, UploadProfileEncounterSetType
 from upload_profiles.image_task_routing import image_metadata_matches_rule
+from .reopen_service import HUMAN_GRADE_ROLE_SLOTS
 from .sampling import allocate_controls, saved_ledger
+
+logger = logging.getLogger(__name__)
 
 def _active_encounter_set_type_config(encounter: PatientEncounters) -> UploadProfileEncounterSetType | None:
     if not encounter.upload_profile:
@@ -541,6 +546,51 @@ def _runtime_scope(
         if scope.scope_disease_id == scope_disease_id
     )
 
+def package_targets_frozen(db, package: EncounterSetGradingPackage) -> bool:
+    """True once any person has graded or submitted the package.
+
+    From then on the package's target set is fixed: completeness of every
+    stage is judged against all package targets, so a target added later
+    could never be covered by the stage already submitted.
+    """
+    if package.id is None:
+        return False
+    submitted = db.query(
+        db.query(EncounterSetGradingSubmission.id)
+        .filter(EncounterSetGradingSubmission.encounter_set_package_id == package.id)
+        .exists()
+    ).scalar()
+    if submitted:
+        return True
+    return bool(db.query(
+        db.query(Grade.id)
+        .join(GradingTask, GradingTask.id == Grade.task_id)
+        .filter(
+            GradingTask.encounter_set_package_id == package.id,
+            Grade.role_slot.in_(HUMAN_GRADE_ROLE_SLOTS),
+        )
+        .exists()
+    ).scalar())
+
+
+def _record_skipped_late_target(package, **target) -> None:
+    metadata = dict(package.metadata_json or {})
+    skipped = list(metadata.get("skipped_late_targets") or [])
+    key = {name: value for name, value in target.items() if name != "existing_task_id"}
+    if any(
+        {name: item.get(name) for name in key} == key for item in skipped
+    ):
+        return
+    skipped.append({**target, "skipped_at": utcnow().isoformat()})
+    metadata["skipped_late_targets"] = skipped
+    package.metadata_json = metadata
+    logger.warning(
+        "Skipped late target for graded EncounterSet package %s: %s",
+        package.id,
+        key,
+    )
+
+
 def _get_or_create_package_task(
     db,
     *,
@@ -569,9 +619,24 @@ def _get_or_create_package_task(
         )
         .first()
     )
+    if existing and existing.encounter_set_scope_id is not None:
+        return False
+    if package_targets_frozen(db, package):
+        # Grading has started on this package's target set. Adding or
+        # attaching a target now would leave it ungraded by the submitted
+        # stage, so the package could never complete (live packages
+        # 560/645/646). Skip it and leave an auditable record instead.
+        _record_skipped_late_target(
+            package,
+            disease_id=disease_id,
+            target_level=target_level,
+            image_id=image.id if image is not None else None,
+            encounter_id=encounter.id,
+            existing_task_id=existing.id if existing else None,
+        )
+        return False
     if existing:
-        if existing.encounter_set_scope_id is None:
-            existing.encounter_set_scope_id = scope.id
+        existing.encounter_set_scope_id = scope.id
         return False
 
     # Compatibility: adopt one historical task only when it has never belonged

@@ -445,11 +445,33 @@ def reconcile_package_state(db, package: EncounterSetGradingPackage, *, now=None
 
 
 def reconcile_active_packages(db, *, now=None) -> int:
-    """Reconcile packages whose post-Resident2 waiting period may have changed."""
+    """Advance packages whose post-Resident2 waiting period has just elapsed.
+
+    The passage of time is the only input that changes a package without a
+    write path of its own: submission, acquisition, recovery and the package
+    API each reconcile the package they touch. So this sweep, which runs on
+    every dashboard and queue read, only needs ``resident2_done`` packages
+    holding a complete Resident2 submission older than ``REVISION_WINDOW``.
+
+    That filter is a superset of what ``complete_package_submission`` accepts
+    (it ignores target coverage), so every package that would transition is
+    still visited. It used to load and lock every ``resident2_done`` and
+    ``arbitration`` package and walk their scopes, tasks, grades and
+    consensus row by row, which cost seconds per dashboard read.
+    """
+    now = now or utcnow()
+    due_resident2_submission = exists().where(
+        EncounterSetGradingSubmission.encounter_set_package_id
+        == EncounterSetGradingPackage.id,
+        EncounterSetGradingSubmission.role_slot == "resident2",
+        EncounterSetGradingSubmission.is_complete.is_(True),
+        EncounterSetGradingSubmission.created_at <= now - REVISION_WINDOW,
+    )
     packages = (
         db.query(EncounterSetGradingPackage)
         .filter(
-            EncounterSetGradingPackage.state.in_(("resident2_done", "arbitration"))
+            EncounterSetGradingPackage.state == "resident2_done",
+            due_resident2_submission,
         )
         .order_by(EncounterSetGradingPackage.id)
         .with_for_update(skip_locked=True)

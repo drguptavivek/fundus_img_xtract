@@ -11,11 +11,14 @@ from __future__ import annotations
 from datetime import timedelta
 
 from auth.utils import utcnow
+from grading.workbench import package_workflow
 from grading.workbench.package_workflow import (
     editable_tasks,
     package_open_for_new_work_clause,
+    reconcile_active_packages,
     reconcile_package_state,
 )
+from grading.workbench.revision_policy import REVISION_WINDOW
 from models import EncounterSetGradingPackage
 from tests.unit.grading.test_workbench_package_recovery import (
     _package_fixture,
@@ -140,3 +143,57 @@ def test_resident_submission_missing_a_target_never_opens_resident2(
     db_session.flush()
 
     _assert_parity(db_session, package, "resident2", users["resident2"], False)
+
+
+def _resident2_done_package(db, core_test_data, *, mismatch=True):
+    package, image_task, set_task, labels, users = _package_fixture(db, core_test_data)
+    tasks = [image_task, set_task]
+    _submit_stage(db, package, tasks, labels, users["resident"], "resident")
+    resident2_event = _submit_stage(
+        db, package, tasks, labels, users["resident2"], "resident2", mismatch=mismatch
+    )
+    db.flush()
+    assert package.state == "resident2_done"
+    return package, resident2_event
+
+
+def test_sweep_advances_package_once_resident2_window_elapses(
+    db_session, core_test_data
+):
+    package, resident2_event = _resident2_done_package(db_session, core_test_data)
+
+    assert reconcile_active_packages(db_session) == 0
+    assert package.state == "resident2_done"
+
+    resident2_event.created_at = utcnow() - REVISION_WINDOW - timedelta(minutes=1)
+    db_session.flush()
+
+    assert reconcile_active_packages(db_session) >= 1
+    assert package.state == "arbitration"
+
+
+def test_sweep_skips_packages_time_cannot_change(db_session, core_test_data):
+    """Only due resident2_done packages are loaded; arbitration ones are left alone."""
+    waiting, _event = _resident2_done_package(db_session, core_test_data)
+    arbitration, _event = _resident2_done_package(db_session, core_test_data)
+    reconcile_package_state(
+        db_session, arbitration, now=utcnow() + timedelta(days=30)
+    )
+    db_session.flush()
+    assert arbitration.state == "arbitration"
+
+    visited = []
+    original = package_workflow.reconcile_package_state
+
+    def spy(db, package, *, now=None):
+        visited.append(package.id)
+        return original(db, package, now=now)
+
+    package_workflow.reconcile_package_state = spy
+    try:
+        reconcile_active_packages(db_session)
+    finally:
+        package_workflow.reconcile_package_state = original
+
+    assert waiting.id not in visited
+    assert arbitration.id not in visited

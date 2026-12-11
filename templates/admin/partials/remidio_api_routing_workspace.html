@@ -89,6 +89,10 @@
   {% else %}
   <input type="hidden" name="active" value="true">
   {% endif %}
+  <div class="col-12">
+    <label class="form-label" for="{{ form_prefix }}_remark">Remark</label>
+    <input class="form-control" id="{{ form_prefix }}_remark" name="remark" maxlength="100" value="{{ (route.remark or '') if route else '' }}" placeholder="Optional, up to 100 characters">
+  </div>
 </div>
 {% endmacro %}
 
@@ -287,6 +291,10 @@
         <div class="col-md-2">
           <label class="form-label" for="route_to_new">To</label>
           <input class="form-control" id="route_to_new" type="date" name="active_to_date">
+        </div>
+        <div class="col-md-12">
+          <label class="form-label" for="route_remark_new">Remark</label>
+          <input class="form-control" id="route_remark_new" name="remark" maxlength="100" placeholder="Optional, up to 100 characters">
         </div>
         <div class="col-md-12">
           <div class="d-flex justify-content-end gap-2">

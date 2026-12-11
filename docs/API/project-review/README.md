@@ -72,6 +72,37 @@ image-level task rows for detailed review.
 Disabled configuration is omitted. Metadata field definitions may identify a
 field as PII, but metadata values are never returned.
 
+`remidio_api_routes` lists the project's Remidio API routing profiles (active
+and inactive) with every route whose lab unit is in the caller's scope;
+profiles with no in-scope route are omitted. Each route carries the same
+fields as the admin route editor (`upload_profile_name`, `connection_name`,
+`site_name`, `site_custom_identifier`, `device_type`, `lab_unit_name`,
+`hospital_name`, `camera_name`, `active_from_date`, `active_to_date`,
+`active`) plus `remark` and activity: `routed_encounter_count` (EncounterSets
+routed through the route), `recent_encounter_count` (those with a Remidio exam
+date in the last 30 days) and `last_exam_at` (latest exam date). Activity uses
+the Remidio exam date, the date routing windows match on, falling back to the
+routing time when the exam has no date. Profiles add the totals of their
+in-scope routes. The summary page renders this as the "Remidio API routing"
+table.
+
+```json
+"remidio_api_routes": [{
+  "id": 2, "name": "AIIMS RPC", "description": null, "active": true,
+  "routed_encounter_count": 1234, "recent_encounter_count": 56,
+  "last_exam_at": "2026-12-09T06:00:00+00:00",
+  "routes": [{
+    "id": 7, "upload_profile_name": "Automated Remidio", "connection_name": "AIIMS",
+    "site_name": "RPC OPD", "site_custom_identifier": "rpc_comoph_2",
+    "device_type": "PRISTINE", "lab_unit_name": "Retina Lab", "hospital_name": "AIIMS",
+    "camera_name": "Pristine-01", "active_from_date": "2026-01-01",
+    "active_to_date": null, "active": true, "remark": "Camera moved to OPD 3",
+    "routed_encounter_count": 1234, "recent_encounter_count": 56,
+    "last_exam_at": "2026-12-09T06:00:00+00:00"
+  }]
+}]
+```
+
 Each grading target distinguishes `package_applicability` (the stored outer
 package gate) from `task_creation` (the runtime-effective interpretation). For
 positive-plus-negative-control disease packages, `task_creation` identifies

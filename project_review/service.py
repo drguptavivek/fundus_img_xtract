@@ -40,6 +40,7 @@ from upload_profiles.models import (
     UploadProfileEncounterSetType,
 )
 from project_configuration.service import configured_project_lab_unit_ids
+from remidio_api_integration.route_activity import project_route_activity
 
 from .dto import (
     ProjectChoiceDTO,
@@ -194,6 +195,7 @@ def get_summary(db: Session, *, user: User, project_id: int) -> ProjectSummaryDT
         grading_rows=grading_rows,
         grading_stage_metrics=grading_stage_metrics,
         grading_completion_percent=round((finalised_count / task_count) * 100) if task_count else 0,
+        remidio_api_routes=project_route_activity(db, project_id=project.id, lab_unit_ids=allowed_labs),
         **configuration,
     )
 

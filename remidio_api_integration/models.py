@@ -14,6 +14,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from auth.utils import utcnow
 from models import Base
 
+ROUTE_REMARK_MAX_LENGTH = 100
+
 
 class RemidioApiRoutingProfile(Base):
     """Project-owned grouping for Remidio API source routes."""
@@ -106,6 +108,7 @@ class ProjectUploadProfileRemidioApiBinding(Base):
     active_from_date: Mapped[date] = mapped_column(Date, nullable=False)
     active_to_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True, server_default="true")
+    remark: Mapped[str | None] = mapped_column(String(ROUTE_REMARK_MAX_LENGTH), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 

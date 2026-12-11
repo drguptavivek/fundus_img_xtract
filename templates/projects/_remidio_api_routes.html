@@ -1,0 +1,65 @@
+{# Remidio API routing profiles and per-route activity. Expects ``routing_profiles`` (RemidioApiRoutingProfileActivityDTO tuple). #}
+<section class="card shadow-sm mb-4" aria-labelledby="remidio-api-routes-heading">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <h2 class="h6 mb-0" id="remidio-api-routes-heading">Remidio API routing</h2>
+      <div class="small text-muted">EncounterSets routed per route. Dates and the last-30-days count use the Remidio exam date.</div>
+    </div>
+    <span class="badge text-bg-secondary">{{ routing_profiles|length }} profile{{ '' if routing_profiles|length == 1 else 's' }}</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Automated Upload Profile</th>
+          <th>Connection</th>
+          <th>Synced Site</th>
+          <th>Site Custom Identifier</th>
+          <th>Device</th>
+          <th>Lab Unit</th>
+          <th>Local Camera</th>
+          <th>From</th>
+          <th>To</th>
+          <th>Status</th>
+          <th class="text-end">EncounterSets</th>
+          <th class="text-end">Last 30 days</th>
+          <th>Last exam</th>
+          <th>Remark</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for profile in routing_profiles %}
+        <tr class="table-light">
+          <th colspan="10">
+            {{ profile.name }}
+            <span class="badge {{ 'text-bg-success' if profile.active else 'text-bg-secondary' }} ms-1">{{ 'Active' if profile.active else 'Inactive' }}</span>
+            {% if profile.description %}<div class="small text-muted fw-normal">{{ profile.description }}</div>{% endif %}
+          </th>
+          <th class="text-end">{{ '{:,}'.format(profile.routed_encounter_count) }}</th>
+          <th class="text-end">{{ '{:,}'.format(profile.recent_encounter_count) }}</th>
+          <th class="text-nowrap">{{ profile.last_exam_at | user_datetime('%Y-%m-%d') if profile.last_exam_at else '—' }}</th>
+          <th></th>
+        </tr>
+        {% for route in profile.routes %}
+        <tr>
+          <td class="ps-3">{{ route.upload_profile_name or '—' }}</td>
+          <td>{{ route.connection_name or '—' }}</td>
+          <td>{{ route.site_name or '—' }}</td>
+          <td><code>{{ route.site_custom_identifier or '—' }}</code></td>
+          <td>{{ route.device_type or '—' }}</td>
+          <td>{{ route.lab_unit_name or '—' }}{% if route.hospital_name %}<div class="small text-muted">{{ route.hospital_name }}</div>{% endif %}</td>
+          <td>{{ route.camera_name or '—' }}</td>
+          <td class="text-nowrap">{{ route.active_from_date or '—' }}</td>
+          <td class="text-nowrap">{{ route.active_to_date or 'Open' }}</td>
+          <td><span class="badge {{ 'text-bg-success' if route.active else 'text-bg-secondary' }}">{{ 'Active' if route.active else 'Inactive' }}</span></td>
+          <td class="text-end fw-semibold">{{ '{:,}'.format(route.routed_encounter_count) }}</td>
+          <td class="text-end">{{ '{:,}'.format(route.recent_encounter_count) }}</td>
+          <td class="text-nowrap">{{ route.last_exam_at | user_datetime('%Y-%m-%d') if route.last_exam_at else '—' }}</td>
+          <td class="small">{{ route.remark or '' }}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

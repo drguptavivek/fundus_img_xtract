@@ -20,7 +20,13 @@ from upload_profiles.models import (
 from upload_profiles.service import UPLOAD_KIND_ENCOUNTER_SET, manager_lab_unit_ids
 
 from .errors import RemidioConfigError
-from .models import ProjectUploadProfileRemidioApiBinding, RemidioApiExamEncounter, RemidioApiRoutingProfile, RemidioApiSourceRule
+from .models import (
+    ROUTE_REMARK_MAX_LENGTH,
+    ProjectUploadProfileRemidioApiBinding,
+    RemidioApiExamEncounter,
+    RemidioApiRoutingProfile,
+    RemidioApiSourceRule,
+)
 from .validation import normalize_device_type
 
 
@@ -373,6 +379,8 @@ def upsert_api_binding(
     active_from_date = _required_date(payload, "active_from_date")
     active_to_date = _optional_date(payload.get("active_to_date"))
     active = _optional_bool(payload.get("active"), default=True)
+    remark_provided = "remark" in payload
+    remark = _optional_remark(payload.get("remark")) if remark_provided else None
     if active_to_date is not None and active_to_date < active_from_date:
         raise RemidioConfigError("active_to_date must be on or after active_from_date.")
     if manager_user_id is not None and lab_unit_id not in manager_lab_unit_ids(manager_user_id):
@@ -426,6 +434,8 @@ def upsert_api_binding(
     binding.active_from_date = active_from_date
     binding.active_to_date = active_to_date
     binding.active = active
+    if remark_provided:
+        binding.remark = remark
     binding.updated_at = utcnow()
     try:
         db.flush()
@@ -755,6 +765,7 @@ def _binding_summary(
         "active_from_date": binding.active_from_date.isoformat() if binding.active_from_date else None,
         "active_to_date": binding.active_to_date.isoformat() if binding.active_to_date else None,
         "active": binding.active,
+        "remark": binding.remark,
         "created_at": _iso(binding.created_at),
         "updated_at": _iso(binding.updated_at),
     }
@@ -819,6 +830,15 @@ def _optional_date(value: Any) -> date | None:
         except ValueError:
             continue
     raise RemidioConfigError("Date values must be YYYY-MM-DD or DD-MM-YYYY.")
+
+
+def _optional_remark(value: Any) -> str | None:
+    if value is None:
+        return None
+    remark = str(value).strip()
+    if len(remark) > ROUTE_REMARK_MAX_LENGTH:
+        raise RemidioConfigError(f"remark must be at most {ROUTE_REMARK_MAX_LENGTH} characters.")
+    return remark or None
 
 
 def _optional_bool(value: Any, *, default: bool) -> bool:

@@ -16,6 +16,8 @@
     </div>
   </section>
 
+  {% if data.remidio_api_routes %}{% with routing_profiles=data.remidio_api_routes %}{% include "projects/_remidio_api_routes.html" %}{% endwith %}{% endif %}
+
   <div class="mb-3">
     <h2 class="h5 mb-1">Quick actions</h2>
     <p class="small text-muted mb-0">Available actions depend on your role and upload profile assignments in this project.</p>

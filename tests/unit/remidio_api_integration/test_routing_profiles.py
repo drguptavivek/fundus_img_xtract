@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,6 +13,7 @@ from project_configuration.models import ProjectLabUnit
 from remidio_api_integration import service
 from remidio_api_integration.errors import RemidioConfigError, RemidioRemoteError
 from remidio_api_integration.models import RemidioApiExamEncounter, RemidioApiSourceRule
+from remidio_api_integration.route_activity import project_route_activity
 from remidio_api_integration.routing import (
     delete_routing_profile_route,
     list_routing_profiles,
@@ -381,6 +382,154 @@ def test_delete_route_with_linked_encounter_deactivates_instead(db_session, core
     assert result == "deactivated"
     assert route.active is False
     assert route.active_to_date is not None
+
+
+def _route_payload(routing_profile, connection, automated_mapping, core_test_data, **overrides):
+    payload = {
+        "routing_profile_id": routing_profile.id,
+        "remidio_connection_id": connection.id,
+        "site_custom_identifier": f"rpc_{uuid4().hex[:10]}",
+        "remidio_device_type": "PRISTINE",
+        "project_upload_profile_id": automated_mapping.id,
+        "lab_unit_id": core_test_data["lab_unit"].id,
+        "camera_id": core_test_data["camera"].id,
+        "active_from_date": "2026-01-01",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _link_routed_exam(db_session, *, project, connection, route, exam_date):
+    encounter = PatientEncounters(
+        name="Route Activity Patient",
+        patient_id=f"RA-{uuid4()}",
+        capture_date="2026-04-01",
+        capture_date_dt=date(2026, 4, 1),
+        is_set_based=True,
+        lab_unit_id=route.lab_unit_id,
+        project_id=project.id,
+        upload_profile_id=route.project_profile.upload_profile_id,
+    )
+    exam = RemidioExam(
+        remidio_connection_id=connection.id,
+        patient_encounter=encounter,
+        remidio_exam_id=f"exam-{uuid4()}",
+        site_custom_identifier="rpc_activity",
+        device_types=["PRISTINE"],
+        pull_source="test",
+        exam_date=exam_date,
+    )
+    db_session.add_all([encounter, exam])
+    db_session.flush()
+    db_session.add(RemidioApiExamEncounter(
+        remidio_exam_id=exam.id,
+        patient_encounter_id=encounter.id,
+        project_upload_profile_id=route.project_upload_profile_id,
+        remidio_api_binding_id=route.id,
+    ))
+    db_session.flush()
+
+
+def test_route_remark_round_trips_and_is_kept_when_omitted(db_session, core_test_data):
+    project = _project(db_session, "REMARK")
+    connection = _connection(db_session)
+    automated_mapping = _automated_project_profile(db_session, project, core_test_data)
+    routing_profile = upsert_routing_profile(
+        db_session, {"project_id": project.id, "name": f"Remark {uuid4()}", "active": True}
+    )
+    payload = _route_payload(
+        routing_profile, connection, automated_mapping, core_test_data, remark="  Camera moved to OPD 3  "
+    )
+    route = upsert_routing_profile_route(db_session, payload)
+    assert route.remark == "Camera moved to OPD 3"
+
+    listed = list_routing_profiles(db_session, project_id=project.id)[0]["routes"][0]
+    assert listed["remark"] == "Camera moved to OPD 3"
+
+    without_remark = {key: value for key, value in payload.items() if key != "remark"}
+    upsert_routing_profile_route(db_session, {**without_remark, "id": route.id})
+    assert route.remark == "Camera moved to OPD 3"
+
+    upsert_routing_profile_route(db_session, {**without_remark, "id": route.id, "remark": "  "})
+    assert route.remark is None
+
+
+def test_route_remark_longer_than_100_characters_is_rejected(db_session, core_test_data):
+    project = _project(db_session, "REMARKLEN")
+    connection = _connection(db_session)
+    automated_mapping = _automated_project_profile(db_session, project, core_test_data)
+    routing_profile = upsert_routing_profile(
+        db_session, {"project_id": project.id, "name": f"Remark {uuid4()}", "active": True}
+    )
+    with pytest.raises(RemidioConfigError, match="at most 100"):
+        upsert_routing_profile_route(
+            db_session,
+            _route_payload(routing_profile, connection, automated_mapping, core_test_data, remark="x" * 101),
+        )
+    route = upsert_routing_profile_route(
+        db_session,
+        _route_payload(routing_profile, connection, automated_mapping, core_test_data, remark="x" * 100),
+    )
+    assert len(route.remark) == 100
+
+
+def test_project_route_activity_counts_recent_and_last_exam_per_route(db_session, core_test_data):
+    project = _project(db_session, "ACTIVITY")
+    connection = _connection(db_session)
+    automated_mapping = _automated_project_profile(db_session, project, core_test_data)
+    routing_profile = upsert_routing_profile(
+        db_session, {"project_id": project.id, "name": f"Activity {uuid4()}", "active": True}
+    )
+    busy = upsert_routing_profile_route(
+        db_session,
+        _route_payload(routing_profile, connection, automated_mapping, core_test_data, remark="Main OPD"),
+    )
+    idle = upsert_routing_profile_route(
+        db_session,
+        _route_payload(routing_profile, connection, automated_mapping, core_test_data, remidio_device_type="FOP"),
+    )
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    recent_exam = now - timedelta(days=3)
+    _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=recent_exam)
+    _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=now - timedelta(days=10))
+    _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=now - timedelta(days=45))
+
+    profiles = project_route_activity(
+        db_session, project_id=project.id, lab_unit_ids={core_test_data["lab_unit"].id}, now=now
+    )
+
+    assert len(profiles) == 1
+    profile = profiles[0]
+    assert profile.routed_encounter_count == 3
+    assert profile.recent_encounter_count == 2
+    assert profile.last_exam_at == recent_exam
+    rows = {row.id: row for row in profile.routes}
+    assert rows[busy.id].routed_encounter_count == 3
+    assert rows[busy.id].recent_encounter_count == 2
+    assert rows[busy.id].last_exam_at == recent_exam
+    assert rows[busy.id].remark == "Main OPD"
+    assert rows[busy.id].active is True
+    assert rows[idle.id].routed_encounter_count == 0
+    assert rows[idle.id].last_exam_at is None
+
+
+def test_project_route_activity_hides_routes_outside_viewer_lab_scope(db_session, core_test_data):
+    project = _project(db_session, "ACTSCOPE")
+    connection = _connection(db_session)
+    automated_mapping = _automated_project_profile(db_session, project, core_test_data)
+    routing_profile = upsert_routing_profile(
+        db_session, {"project_id": project.id, "name": f"Scope {uuid4()}", "active": True}
+    )
+    upsert_routing_profile_route(
+        db_session, _route_payload(routing_profile, connection, automated_mapping, core_test_data)
+    )
+
+    assert project_route_activity(db_session, project_id=project.id, lab_unit_ids={-1}) == ()
+    assert project_route_activity(db_session, project_id=project.id, lab_unit_ids=set()) == ()
+    in_scope = project_route_activity(
+        db_session, project_id=project.id, lab_unit_ids={core_test_data["lab_unit"].id}
+    )
+    assert [profile.id for profile in in_scope] == [routing_profile.id]
 
 
 def test_delete_route_without_linked_encounter_removes_route(db_session, core_test_data):
@@ -872,3 +1021,50 @@ def _manual_project_profile(db_session, project: Project) -> ProjectUploadProfil
     db_session.add_all([upload_profile, mapping])
     db_session.flush()
     return mapping
+
+
+def test_project_summary_routes_partial_renders_activity_and_remark(app):
+    from flask import render_template
+
+    from remidio_api_integration.route_activity import (
+        RemidioApiRouteActivityDTO,
+        RemidioApiRoutingProfileActivityDTO,
+    )
+
+    route = RemidioApiRouteActivityDTO(
+        id=1,
+        upload_profile_name="Automated Remidio",
+        connection_name="AIIMS Remidio",
+        site_name="RPC OPD",
+        site_custom_identifier="rpc_comoph_2",
+        device_type="PRISTINE",
+        lab_unit_name="Retina Lab",
+        hospital_name="AIIMS",
+        camera_name="Pristine-01",
+        active_from_date=date(2026, 1, 1),
+        active_to_date=None,
+        active=False,
+        remark="Camera <moved> to OPD 3",
+        routed_encounter_count=1234,
+        last_exam_at=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc),
+        recent_encounter_count=56,
+    )
+    profile = RemidioApiRoutingProfileActivityDTO(
+        id=1,
+        name="Main routing",
+        description=None,
+        active=True,
+        routes=(route,),
+        routed_encounter_count=1234,
+        recent_encounter_count=56,
+        last_exam_at=route.last_exam_at,
+    )
+    with app.test_request_context():
+        html = render_template("projects/_remidio_api_routes.html", routing_profiles=(profile,))
+
+    for expected in (
+        "Remidio API routing", "Main routing", "Automated Remidio", "rpc_comoph_2", "Pristine-01",
+        "2026-01-01", "Open", "Inactive", "1,234", "56", "2026-12-09", "Last 30 days", "Remark",
+        "Camera &lt;moved&gt; to OPD 3",
+    ):
+        assert expected in html

@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from remidio_api_integration.route_activity import RemidioApiRoutingProfileActivityDTO
+
 
 @dataclass(frozen=True)
 class ProjectChoiceDTO:
@@ -149,6 +151,7 @@ class ProjectSummaryDTO:
     grading_rows: tuple[ProjectGradingDTO, ...]
     grading_stage_metrics: tuple[ProjectMetricDTO, ...]
     grading_completion_percent: int
+    remidio_api_routes: tuple[RemidioApiRoutingProfileActivityDTO, ...] = ()
 
 
 @dataclass(frozen=True)

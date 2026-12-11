@@ -246,12 +246,14 @@ Returns flattened route rows from active/inactive routing profiles.
   "camera_id": 8,
   "active_from_date": "2026-04-01",
   "active_to_date": null,
-  "active": true
+  "active": true,
+  "remark": "Camera moved to OPD 3"
 }
 ```
 
 Validation:
 
+- `remark` is optional free text of at most 100 characters (blank clears it; omitting the key keeps the stored remark); it is shown on the project summary page
 - the routing profile must be active
 - the target project upload profile must belong to the routing profile project
 - the target upload profile must be automated Remidio API-populated, EncounterSet-only, and mapped to `remidio_api_standard`

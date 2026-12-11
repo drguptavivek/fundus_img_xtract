@@ -804,6 +804,56 @@
     return (ctx.payload.items || []).find((it) => it && it._annId === annId) || null;
   }
 
+  let confirmModalEl = null;
+
+  function confirmDeleteModal(message, { title = "Confirm delete", confirmLabel = "Delete" } = {}) {
+    const Modal = window.bootstrap?.Modal;
+    if (!Modal) return Promise.resolve(window.confirm(message));
+    if (!confirmModalEl) {
+      confirmModalEl = document.createElement("div");
+      confirmModalEl.className = "modal fade";
+      confirmModalEl.tabIndex = -1;
+      confirmModalEl.setAttribute("aria-hidden", "true");
+      confirmModalEl.dataset.fgxConfirmModal = "";
+      confirmModalEl.innerHTML = `
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+          <div class="modal-content">
+            <div class="modal-header py-2">
+              <h6 class="modal-title" data-fgx-confirm-title></h6>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" data-fgx-confirm-message></div>
+            <div class="modal-footer py-2">
+              <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+              <button type="button" class="btn btn-sm btn-danger" data-fgx-confirm-ok></button>
+            </div>
+          </div>
+        </div>`;
+    }
+    // Mount inside the native fullscreen element (if any) so the modal stays visible.
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    if (confirmModalEl.parentElement !== host) host.appendChild(confirmModalEl);
+    confirmModalEl.querySelector("[data-fgx-confirm-title]").textContent = title;
+    confirmModalEl.querySelector("[data-fgx-confirm-message]").textContent = message;
+    const okBtn = confirmModalEl.querySelector("[data-fgx-confirm-ok]");
+    okBtn.textContent = confirmLabel;
+    const modal = Modal.getOrCreateInstance(confirmModalEl);
+    return new Promise((resolve) => {
+      let confirmed = false;
+      const onOk = () => { confirmed = true; modal.hide(); };
+      const onShown = () => okBtn.focus();
+      const onHidden = () => {
+        okBtn.removeEventListener("click", onOk);
+        confirmModalEl.removeEventListener("shown.bs.modal", onShown);
+        resolve(confirmed);
+      };
+      okBtn.addEventListener("click", onOk);
+      confirmModalEl.addEventListener("shown.bs.modal", onShown);
+      confirmModalEl.addEventListener("hidden.bs.modal", onHidden, { once: true });
+      modal.show();
+    });
+  }
+
   function activeContext() {
     if (!state.activeContextKey) return null;
     return state.contexts.get(state.activeContextKey) || null;
@@ -917,11 +967,11 @@
       redraw();
     });
 
-    wrap.querySelector("[data-fgx-box-del]")?.addEventListener("click", () => {
+    wrap.querySelector("[data-fgx-box-del]")?.addEventListener("click", async () => {
       const ctx = activeContext();
       const item = ctx ? (getSelectedBoxItem(ctx) || getActiveAnnotationItem(ctx, false)) : null;
       if (!ctx || !item) return;
-      if (!window.confirm("Delete selected box?")) return;
+      if (!(await confirmDeleteModal("Delete the selected box?", { title: "Delete box" }))) return;
       removeAnnotationItem(ctx, item);
       clearSelectedBox();
       updateAnnotationOptions(ctx);
@@ -1569,10 +1619,10 @@
       redraw();
     });
 
-    ctx.removeAnnotationBtn.addEventListener("click", () => {
+    ctx.removeAnnotationBtn.addEventListener("click", async () => {
       const item = getSelectedExistingAnnotation(ctx);
       if (!item) return;
-      if (!window.confirm("Delete selected annotation?")) return;
+      if (!(await confirmDeleteModal("Delete the selected annotation?", { title: "Delete annotation" }))) return;
       removeAnnotationItem(ctx, item);
       clearSelectedBox();
       updateAnnotationOptions(ctx);
@@ -1581,9 +1631,11 @@
       redraw();
     });
 
-    ctx.clearAllAnnotationsBtn?.addEventListener("click", () => {
+    ctx.clearAllAnnotationsBtn?.addEventListener("click", async () => {
       if (state.activeFeatureId == null) return;
-      if (!window.confirm("Delete all annotations for this feature?")) return;
+      const featureId = state.activeFeatureId;
+      if (!(await confirmDeleteModal("Delete all annotations for this feature?", { title: "Clear annotations", confirmLabel: "Delete all" }))) return;
+      if (state.activeFeatureId !== featureId) return;
       const removedIds = new Set(
         (ctx.payload.items || [])
           .filter((item) => item.feature_id === state.activeFeatureId)
@@ -3223,6 +3275,7 @@
     if (!ctx) return;
     const tag = event.target?.tagName?.toLowerCase();
     if (["input", "textarea", "select"].includes(tag)) return;
+    if (event.target?.closest?.(".modal")) return;
 
     const key = (event.key || "").toLowerCase();
     if (!key) return;

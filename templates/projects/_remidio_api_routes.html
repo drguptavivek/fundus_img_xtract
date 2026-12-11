@@ -1,25 +1,39 @@
-{# Remidio API routing profiles of this project and per-route activity. Expects ``routing_profiles`` (RemidioApiRoutingProfileActivityDTO tuple). #}
-<section class="card shadow-sm mb-4" aria-labelledby="remidio-api-routes-heading">
+{# Remidio API routing profiles of this project and per-route activity. Expects ``routing_profiles`` (RemidioApiRoutingProfileActivityDTO tuple).
+   The backend supplies per-route figures only. static/js/project-remidio-routes.js applies the Active/All filter
+   and computes each profile's header totals from the visible route rows. #}
+<style>
+  [data-remidio-route-filter="active"] tr[data-remidio-route-active="false"] { display: none; }
+</style>
+<section class="card shadow-sm mb-4" aria-labelledby="remidio-api-routes-heading" data-remidio-route-filter="active">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
       <h2 class="h6 mb-0" id="remidio-api-routes-heading">Remidio API routing</h2>
       <div class="small text-muted">EncounterSets routed per route. Last exam and the last-30-days count use the Remidio exam date.</div>
     </div>
-    <span class="badge text-bg-secondary">{{ routing_profiles|length }} profile{{ '' if routing_profiles|length == 1 else 's' }}</span>
+    <div class="d-flex align-items-center gap-2">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Filter routing profiles and routes by status">
+        <input type="radio" class="btn-check" name="remidio-route-filter" id="remidio-route-filter-active" value="active" autocomplete="off" checked data-remidio-route-filter-input>
+        <label class="btn btn-outline-primary" for="remidio-route-filter-active">Active</label>
+        <input type="radio" class="btn-check" name="remidio-route-filter" id="remidio-route-filter-all" value="all" autocomplete="off" data-remidio-route-filter-input>
+        <label class="btn btn-outline-primary" for="remidio-route-filter-all">All</label>
+      </div>
+      <span class="badge text-bg-secondary" data-remidio-route-profile-count></span>
+    </div>
   </div>
+  <div class="small text-muted px-3 py-2" data-remidio-route-empty hidden>No active routing profiles. Choose All to see inactive ones.</div>
   <div class="accordion accordion-flush" id="remidio-api-routes-accordion">
     {% for profile in routing_profiles %}
-    <div class="accordion-item">
+    <div class="accordion-item" data-remidio-route-profile data-remidio-profile-active="{{ 'true' if profile.active else 'false' }}">
       <h3 class="accordion-header" id="remidio-route-profile-heading-{{ profile.id }}">
         <button class="accordion-button collapsed py-2" type="button" data-bs-toggle="collapse" data-bs-target="#remidio-route-profile-{{ profile.id }}" aria-expanded="false" aria-controls="remidio-route-profile-{{ profile.id }}">
           <span class="d-flex flex-wrap align-items-center gap-2 w-100 me-2">
             <strong>{{ profile.name }}</strong>
             <span class="badge {{ 'text-bg-success' if profile.active else 'text-bg-secondary' }}">{{ 'Active' if profile.active else 'Inactive' }}</span>
-            <span class="small text-muted">{{ profile.routes|length }} route{{ '' if profile.routes|length == 1 else 's' }}</span>
+            <span class="small text-muted"><span data-remidio-profile-total="routes"></span> routes</span>
             <span class="ms-auto small text-nowrap">
-              <span class="fw-semibold">{{ '{:,}'.format(profile.routed_encounter_count) }}</span> EncounterSets
-              · {{ '{:,}'.format(profile.recent_encounter_count) }} in last 30 days
-              · last exam {{ profile.last_exam_at | user_datetime('%Y-%m-%d') if profile.last_exam_at else '—' }}
+              <span class="fw-semibold" data-remidio-profile-total="routed"></span> EncounterSets
+              · <span data-remidio-profile-total="recent"></span> in last 30 days
+              · last exam <span data-remidio-profile-total="last"></span>
             </span>
           </span>
         </button>
@@ -46,7 +60,11 @@
               </thead>
               <tbody>
                 {% for route in profile.routes %}
-                <tr>
+                {% set last_exam = route.last_exam_at | user_datetime('%Y-%m-%d') if route.last_exam_at else '' %}
+                <tr data-remidio-route-active="{{ 'true' if route.active else 'false' }}"
+                    data-remidio-route-routed="{{ route.routed_encounter_count }}"
+                    data-remidio-route-recent="{{ route.recent_encounter_count }}"
+                    data-remidio-route-last-exam="{{ last_exam }}">
                   <td class="ps-3">{{ route.connection_name or '—' }}</td>
                   <td>{{ route.site_name or route.site_custom_identifier or '—' }}{% if route.site_name and route.site_custom_identifier %}<div class="small text-muted"><code>{{ route.site_custom_identifier }}</code></div>{% endif %}</td>
                   <td>{{ route.device_type or '—' }}</td>
@@ -56,7 +74,7 @@
                   <td><span class="badge {{ 'text-bg-success' if route.active else 'text-bg-secondary' }}">{{ 'Active' if route.active else 'Inactive' }}</span></td>
                   <td class="text-end fw-semibold">{{ '{:,}'.format(route.routed_encounter_count) }}</td>
                   <td class="text-end">{{ '{:,}'.format(route.recent_encounter_count) }}</td>
-                  <td class="text-nowrap">{{ route.last_exam_at | user_datetime('%Y-%m-%d') if route.last_exam_at else '—' }}</td>
+                  <td class="text-nowrap">{{ last_exam or '—' }}</td>
                   <td class="small">{{ route.remark or '' }}</td>
                 </tr>
                 {% endfor %}

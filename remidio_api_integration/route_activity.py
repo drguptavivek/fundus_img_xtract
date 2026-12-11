@@ -2,7 +2,8 @@
 
 Reports, for each routing profile of a project, its routes with the number of
 EncounterSets routed through them, the most recent exam date and the count in
-the trailing window. Dates use the Remidio exam date (the same date routing
+the trailing window. Only per-route figures are returned; grouping totals and
+status filtering are left to the consumer. Dates use the Remidio exam date (the same date routing
 windows are matched on), falling back to when the encounter was routed.
 """
 from __future__ import annotations
@@ -55,9 +56,6 @@ class RemidioApiRoutingProfileActivityDTO:
     description: str | None
     active: bool
     routes: tuple[RemidioApiRouteActivityDTO, ...]
-    routed_encounter_count: int
-    recent_encounter_count: int
-    last_exam_at: datetime | None
 
 
 def project_route_activity(
@@ -123,16 +121,12 @@ def project_route_activity(
         )
         if not routes:
             continue
-        last_dates = [row.last_exam_at for row in routes if row.last_exam_at is not None]
         result.append(RemidioApiRoutingProfileActivityDTO(
             id=profile.id,
             name=profile.name,
             description=profile.description,
             active=profile.active,
             routes=routes,
-            routed_encounter_count=sum(row.routed_encounter_count for row in routes),
-            recent_encounter_count=sum(row.recent_encounter_count for row in routes),
-            last_exam_at=max(last_dates) if last_dates else None,
         ))
     return tuple(result)
 

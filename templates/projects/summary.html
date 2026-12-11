@@ -145,6 +145,7 @@
 {% if data.configured_users and capabilities.can_manage_access %}<div class="modal fade" id="configured-users" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h2 class="modal-title fs-5">Configured users</h2><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>User</th><th>Scope</th><th>Roles / grants</th><th>Upload assignments</th><th>Grading slots</th></tr></thead><tbody>{% for member in data.configured_users %}<tr><td><strong>{{ member.name }}</strong></td><td>{{ member.scopes|join('; ') or 'Assignment scope only' }}</td><td>{{ member.roles|join(', ') or '—' }}</td><td>{{ member.upload_assignments|join('; ') or '—' }}</td><td>{{ member.grading_allocations|join('; ') or '—' }}</td></tr>{% endfor %}</tbody></table></div></div></div></div></div>{% endif %}
 {% endblock %}
 {% block page_scripts %}
+{% if data.remidio_api_routes %}<script src="{{ url_for('static', filename='js/project-remidio-routes.js') }}?v={{ config.get('ASSETS_VERSION','') }}"></script>{% endif %}
 {% if csp_script_nonce %}<script nonce="{{ csp_script_nonce() }}">{% else %}<script>{% endif %}
 document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(element){new bootstrap.Tooltip(element,{customClass:'project-metric-tooltip'});});
 </script>

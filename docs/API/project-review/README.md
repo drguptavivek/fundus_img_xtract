@@ -72,27 +72,29 @@ image-level task rows for detailed review.
 Disabled configuration is omitted. Metadata field definitions may identify a
 field as PII, but metadata values are never returned.
 
-`remidio_api_routes` lists the project's Remidio API routing profiles (active
-and inactive) with every route whose lab unit is in the caller's scope;
-profiles with no in-scope route are omitted. Each route carries the same
-fields as the admin route editor (`upload_profile_name`, `connection_name`,
-`site_name`, `site_custom_identifier`, `device_type`, `lab_unit_name`,
-`hospital_name`, `camera_name`, `active_from_date`, `active_to_date`,
-`active`) plus `remark` and activity: `routed_encounter_count` (EncounterSets
-routed through the route), `recent_encounter_count` (those with a Remidio exam
-date in the last 30 days) and `last_exam_at` (latest exam date). Activity uses
-the Remidio exam date, the date routing windows match on, falling back to the
-routing time when the exam has no date. Profiles add the totals of their
-in-scope routes. The summary page renders this as the "Remidio API routing"
-accordion: one collapsed item per profile showing its totals, expanding to
-a compact route table (connection, synced site, device, lab unit, window,
-status, counts, remark).
+`remidio_api_routes` lists the project's Remidio API routing profiles (`id`,
+`name`, `description`, `active`) with every route whose lab unit is in the
+caller's scope; profiles with no in-scope route are omitted. Each route carries
+the same fields as the admin route editor (`upload_profile_name`,
+`connection_name`, `site_name`, `site_custom_identifier`, `device_type`,
+`lab_unit_name`, `hospital_name`, `camera_name`, `active_from_date`,
+`active_to_date`, `active`) plus `remark` and its own activity:
+`routed_encounter_count` (EncounterSets routed through the route),
+`recent_encounter_count` (those with a Remidio exam date in the last 30 days)
+and `last_exam_at` (latest exam date). Activity uses the Remidio exam date, the
+date routing windows match on, falling back to the routing time when the exam
+has no date.
+
+Only per-route figures are returned. Grouped totals (per profile, connection,
+upload profile, ...) and status filtering are the consumer's job. The summary
+page renders a "Remidio API routing" accordion with an Active/All toggle
+(default Active); `static/js/project-remidio-routes.js` hides inactive
+profiles and routes and computes each profile's header totals from the route
+rows it shows.
 
 ```json
 "remidio_api_routes": [{
   "id": 2, "name": "AIIMS RPC", "description": null, "active": true,
-  "routed_encounter_count": 1234, "recent_encounter_count": 56,
-  "last_exam_at": "2026-12-09T06:00:00+00:00",
   "routes": [{
     "id": 7, "upload_profile_name": "Automated Remidio", "connection_name": "AIIMS",
     "site_name": "RPC OPD", "site_custom_identifier": "rpc_comoph_2",

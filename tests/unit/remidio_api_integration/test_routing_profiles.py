@@ -493,6 +493,13 @@ def test_project_route_activity_counts_recent_and_last_exam_per_route(db_session
     _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=recent_exam)
     _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=now - timedelta(days=10))
     _link_routed_exam(db_session, project=project, connection=connection, route=busy, exam_date=now - timedelta(days=45))
+    retired = upsert_routing_profile_route(
+        db_session,
+        _route_payload(routing_profile, connection, automated_mapping, core_test_data, remidio_device_type="FOP"),
+    )
+    retired_exam = now - timedelta(days=1)
+    _link_routed_exam(db_session, project=project, connection=connection, route=retired, exam_date=retired_exam)
+    set_routing_profile_route_active(db_session, retired.id, active=False)
 
     profiles = project_route_activity(
         db_session, project_id=project.id, lab_unit_ids={core_test_data["lab_unit"].id}, now=now
@@ -500,9 +507,7 @@ def test_project_route_activity_counts_recent_and_last_exam_per_route(db_session
 
     assert len(profiles) == 1
     profile = profiles[0]
-    assert profile.routed_encounter_count == 3
-    assert profile.recent_encounter_count == 2
-    assert profile.last_exam_at == recent_exam
+    assert profile.active is True
     rows = {row.id: row for row in profile.routes}
     assert rows[busy.id].routed_encounter_count == 3
     assert rows[busy.id].recent_encounter_count == 2
@@ -511,6 +516,10 @@ def test_project_route_activity_counts_recent_and_last_exam_per_route(db_session
     assert rows[busy.id].active is True
     assert rows[idle.id].routed_encounter_count == 0
     assert rows[idle.id].last_exam_at is None
+    assert rows[retired.id].active is False
+    assert rows[retired.id].routed_encounter_count == 1
+    assert rows[retired.id].recent_encounter_count == 1
+    assert rows[retired.id].last_exam_at == retired_exam
 
 
 def test_project_route_activity_hides_routes_outside_viewer_lab_scope(db_session, core_test_data):
@@ -1064,9 +1073,6 @@ def test_project_summary_routes_partial_renders_activity_and_remark(app):
         description=None,
         active=True,
         routes=(route,),
-        routed_encounter_count=1234,
-        recent_encounter_count=56,
-        last_exam_at=route.last_exam_at,
     )
     with app.test_request_context():
         html = render_template("projects/_remidio_api_routes.html", routing_profiles=(profile,))
@@ -1077,5 +1083,11 @@ def test_project_summary_routes_partial_renders_activity_and_remark(app):
         "2026-12-09", "Last 30 days", "Remark", "Camera &lt;moved&gt; to OPD 3",
     ):
         assert expected in html
+    assert 'data-remidio-route-filter="active"' in html
+    assert 'data-remidio-profile-active="true"' in html
+    assert 'data-remidio-route-active="false"' in html
+    assert 'data-remidio-route-routed="1234"' in html
+    assert 'data-remidio-route-recent="56"' in html
+    assert 'data-remidio-route-last-exam="2026-12-09"' in html
     for omitted in ("Automated Remidio", "Pristine-01", "Local Camera"):
         assert omitted not in html

@@ -191,6 +191,24 @@
           </div>
 
           <div class="col-md-3">
+            <label for="hasResidentSelect" class="form-label">Has Resident Grade</label>
+            <select class="form-select" id="hasResidentSelect" name="has_resident">
+              <option value="">All Tasks</option>
+              <option value="yes" {% if filters.has_resident=='yes' %}selected{% endif %}>Has Resident</option>
+              <option value="no" {% if filters.has_resident=='no' %}selected{% endif %}>No Resident</option>
+            </select>
+          </div>
+
+          <div class="col-md-3">
+            <label for="hasResident2Select" class="form-label">Has Resident2 Grade</label>
+            <select class="form-select" id="hasResident2Select" name="has_resident2">
+              <option value="">All Tasks</option>
+              <option value="yes" {% if filters.has_resident2=='yes' %}selected{% endif %}>Has Resident2</option>
+              <option value="no" {% if filters.has_resident2=='no' %}selected{% endif %}>No Resident2</option>
+            </select>
+          </div>
+
+          <div class="col-md-3">
             <label for="residentCompareSelect" class="form-label">Resident vs Resident2</label>
             <select class="form-select" id="residentCompareSelect" name="resident_compare">
               <option value="">All Tasks</option>
@@ -580,6 +598,8 @@ function clearFilters() {
     document.getElementById('hasReviewSelect').value = '';
     document.getElementById('hasConsensusSelect').value = '';
     document.getElementById('residentCompareSelect').value = '';
+    document.getElementById('hasResidentSelect').value = '';
+    document.getElementById('hasResident2Select').value = '';
     document.getElementById('consensusMethodSelect').value = '';
     document.querySelectorAll('.disease-dependent').forEach(element => {
       element.style.display = 'none';

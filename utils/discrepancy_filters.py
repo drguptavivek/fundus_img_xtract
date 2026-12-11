@@ -24,6 +24,20 @@ UNASSIGNED_TASK_SOURCES = {
 }
 
 
+# "Has Resident grade" / "Has Resident2 grade" filters: filter key -> Grade.role_slot.
+ROLE_GRADE_PRESENCE_FILTERS = {
+    "has_resident": "resident",
+    "has_resident2": "resident2",
+}
+ROLE_GRADE_PRESENCE_VALUES = frozenset({"yes", "no"})
+
+
+def normalize_role_grade_presence(raw) -> Optional[str]:
+    """Return "yes"/"no" for a has_resident/has_resident2 value, else None (all tasks)."""
+    value = (str(raw).strip().lower() if raw is not None else "")
+    return value if value in ROLE_GRADE_PRESENCE_VALUES else None
+
+
 def parse_project_filter(raw) -> tuple[Optional[int], Optional[str]]:
     """Split a Project filter value into (project_id, unassigned_source)."""
     value = (str(raw).strip() if raw is not None else "")
@@ -295,6 +309,22 @@ def build_discrepancy_filter_query(
         where_clauses.append("v.has_arbitrator = TRUE")
     elif has_arbitrator == "no":
         where_clauses.append("v.has_arbitrator = FALSE")
+
+    # Checked against the live grades table (not the MV snapshot) so a saved
+    # Resident/Resident2 grade is honoured even before the next MV refresh.
+    for filter_key, role_slot in ROLE_GRADE_PRESENCE_FILTERS.items():
+        presence = normalize_role_grade_presence(filters.get(filter_key))
+        if presence is None:
+            continue
+        negate = "NOT " if presence == "no" else ""
+        where_clauses.append(
+            f"""{negate}EXISTS (
+                SELECT 1 FROM grades role_grade
+                WHERE role_grade.task_id = v.task_id
+                  AND role_grade.role_slot = :{filter_key}_role_slot
+            )"""
+        )
+        params[f"{filter_key}_role_slot"] = role_slot
 
     if has_ai_grade == "yes":
         where_clauses.append("v.has_ai = TRUE")

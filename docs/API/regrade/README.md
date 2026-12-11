@@ -36,6 +36,10 @@ project-less tasks of that source. These values do not grant project access;
 the existing task authorization and Lab Unit scope still apply. For example,
 `{"disease_id":2,"assigned_to_user_id":7,"notes":"Review legacy ZIP cases","project_id":"legacy_zip"}`
 creates a queue only from authorized legacy image tasks.
+Scalar filters `has_resident` and `has_resident2` accept `yes` or `no` and
+select tasks that have, or lack, a saved Resident / Resident2 grade (see the
+[Discrepancy Review API](../discrepancy-review/README.md)); any other value
+returns `400 invalid_request`.
 
 The caller must be Admin break-glass or hold `data_manager` for every matched
 task. Project records require an active project grant; ORM resolves authorized

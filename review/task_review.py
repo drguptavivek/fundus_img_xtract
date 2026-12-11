@@ -337,7 +337,10 @@ def review_task_details(task_id: int):
         ai_model_id_filter = _arg_or_return_to("ai_model_id", return_to_query_args, type_=int)
 
         lab_unit_id_filter = _arg_or_return_to("lab_unit_id", return_to_query_args, type_=int)
-        from utils.discrepancy_filters import parse_project_filter
+        from utils.discrepancy_filters import (
+            normalize_role_grade_presence,
+            parse_project_filter,
+        )
 
         raw_project_filter = _arg_or_return_to("project_id", return_to_query_args)
         project_id_filter, unassigned_source_filter = parse_project_filter(raw_project_filter)
@@ -358,6 +361,12 @@ def review_task_details(task_id: int):
         consensus_method = _arg_or_return_to("consensus_method", return_to_query_args)
         has_regrade = _arg_or_return_to("has_regrade", return_to_query_args)
         has_arbitrator = _arg_or_return_to("has_arbitrator", return_to_query_args)
+        has_resident = normalize_role_grade_presence(
+            _arg_or_return_to("has_resident", return_to_query_args)
+        )
+        has_resident2 = normalize_role_grade_presence(
+            _arg_or_return_to("has_resident2", return_to_query_args)
+        )
 
         navigation_params: dict[str, object] = {
             "disease_id": task.disease_id,
@@ -368,6 +377,8 @@ def review_task_details(task_id: int):
             "has_review": has_review,
             "has_regrade": has_regrade,
             "has_arbitrator": has_arbitrator,
+            "has_resident": has_resident,
+            "has_resident2": has_resident2,
             "has_ai_grade": has_ai_grade,
             "has_human_review": has_human_review,
             "final_grade_basis": final_grade_basis,
@@ -403,6 +414,8 @@ def review_task_details(task_id: int):
             has_review=has_review,
             has_regrade=has_regrade,
             has_arbitrator=has_arbitrator,
+            has_resident=has_resident,
+            has_resident2=has_resident2,
             has_ai_grade=has_ai_grade,
             has_human_review=has_human_review,
             ai_model_id=ai_model_id_filter,

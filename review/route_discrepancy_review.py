@@ -28,6 +28,7 @@ from utils.discrepancy_filters import (
     AI_REVIEW_STATUS_MISSING,
     UNASSIGNED_TASK_SOURCES,
     build_discrepancy_filter_query,
+    normalize_role_grade_presence,
     parse_project_filter,
 )
 from utils.final_grade_basis import (
@@ -214,6 +215,8 @@ def render_discrepancy_review(
         has_regrade = request.args.get("has_regrade", type=str)
         regrade_grades = request.args.getlist("regrade_grade")
         has_arbitrator = request.args.get("has_arbitrator", type=str)
+        has_resident = normalize_role_grade_presence(request.args.get("has_resident"))
+        has_resident2 = normalize_role_grade_presence(request.args.get("has_resident2"))
 
         # Get consensus filter
         has_consensus = request.args.get("has_consensus", type=str)
@@ -307,6 +310,8 @@ def render_discrepancy_review(
             "has_review": has_review,
             "has_regrade": has_regrade,
             "has_arbitrator": has_arbitrator,
+            "has_resident": has_resident,
+            "has_resident2": has_resident2,
             "review_grade": review_grades,
             "has_consensus": has_consensus,
             "consensus_method": consensus_method,
@@ -480,6 +485,8 @@ def render_discrepancy_review(
                 "has_review": has_review,
                 "has_regrade": has_regrade,
                 "has_arbitrator": has_arbitrator,
+                "has_resident": has_resident,
+                "has_resident2": has_resident2,
                 "review_grade": review_grades,
                 "regrade_grade": regrade_grades,
                 "has_consensus": has_consensus,
@@ -625,6 +632,8 @@ def discrepancy_export():
             "has_review": request.form.get("has_review", type=str),
             "has_regrade": request.form.get("has_regrade", type=str),
             "has_arbitrator": request.form.get("has_arbitrator", type=str),
+            "has_resident": normalize_role_grade_presence(request.form.get("has_resident")),
+            "has_resident2": normalize_role_grade_presence(request.form.get("has_resident2")),
             "review_grade": request.form.getlist("review_grade"),
             "has_consensus": request.form.get("has_consensus", type=str),
             "consensus_method": request.form.get("consensus_method", type=str),

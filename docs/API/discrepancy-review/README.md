@@ -13,6 +13,38 @@ all current human review grades, reviewer names, comments, and user-local save
 times for that task. This evidence is visible independently of the current user's
 editable review. The edit form continues to load and update only that user's row.
 
+## Resident grade presence filters
+
+The page `GET /review/discrepancy-review` (and its HTMX results partial, returned
+when `HX-Request: true`) accepts two optional query parameters:
+
+| Parameter | Values | Selects |
+|---|---|---|
+| `has_resident` | `yes` / `no` | Tasks that have / lack a saved `Grade` with `role_slot = 'resident'` |
+| `has_resident2` | `yes` / `no` | Tasks that have / lack a saved `Grade` with `role_slot = 'resident2'` |
+
+Empty or any other value means "All Tasks" (no constraint); the two filters
+combine with each other and with every other discrepancy filter using AND.
+Presence is checked against the live `grades` table with bound parameters, so a
+grade saved after the last materialized-view refresh still counts; the listed
+row's grade columns still come from the MV snapshot.
+
+Example: `/review/discrepancy-review?disease_id=2&has_resident=yes&has_resident2=no`
+lists tasks graded by Resident but still awaiting Resident2.
+
+The same names are carried, via the shared `utils.discrepancy_filters` query
+builder, by:
+
+- pagination and sort links in the HTMX results partial;
+- the export form (`POST /review/discrepancy-export`, CSRF via `{{ csrf_field() }}`);
+- Save & Next navigation from the task review page (`return_to` query);
+- the regrade cohort API `POST /api/regrade-tasks` (`filters.has_resident`,
+  `filters.has_resident2`; invalid values return `400`). See
+  [Regrade API](../regrade/README.md).
+
+Authorization, lab-unit and project scoping are unchanged: the filters only
+narrow the caller's already-authorized task set.
+
 ## List my discrepancy reviews
 
 `GET /api/review/me/discrepancy-reviews`

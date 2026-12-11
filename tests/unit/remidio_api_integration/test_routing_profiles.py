@@ -524,6 +524,15 @@ def test_project_route_activity_hides_routes_outside_viewer_lab_scope(db_session
         db_session, _route_payload(routing_profile, connection, automated_mapping, core_test_data)
     )
 
+    other_project = _project(db_session, "ACTOTHER")
+    other_mapping = _automated_project_profile(db_session, other_project, core_test_data)
+    other_profile = upsert_routing_profile(
+        db_session, {"project_id": other_project.id, "name": f"Other {uuid4()}", "active": True}
+    )
+    upsert_routing_profile_route(
+        db_session, _route_payload(other_profile, connection, other_mapping, core_test_data)
+    )
+
     assert project_route_activity(db_session, project_id=project.id, lab_unit_ids={-1}) == ()
     assert project_route_activity(db_session, project_id=project.id, lab_unit_ids=set()) == ()
     in_scope = project_route_activity(
@@ -1063,8 +1072,10 @@ def test_project_summary_routes_partial_renders_activity_and_remark(app):
         html = render_template("projects/_remidio_api_routes.html", routing_profiles=(profile,))
 
     for expected in (
-        "Remidio API routing", "Main routing", "Automated Remidio", "rpc_comoph_2", "Pristine-01",
-        "2026-01-01", "Open", "Inactive", "1,234", "56", "2026-12-09", "Last 30 days", "Remark",
-        "Camera &lt;moved&gt; to OPD 3",
+        "Remidio API routing", "Main routing", "accordion-collapse collapse", "AIIMS Remidio", "RPC OPD",
+        "rpc_comoph_2", "PRISTINE", "Retina Lab", "2026-01-01", "Open", "Inactive", "1,234", "56",
+        "2026-12-09", "Last 30 days", "Remark", "Camera &lt;moved&gt; to OPD 3",
     ):
         assert expected in html
+    for omitted in ("Automated Remidio", "Pristine-01", "Local Camera"):
+        assert omitted not in html

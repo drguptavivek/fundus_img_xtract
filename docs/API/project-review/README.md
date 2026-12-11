@@ -84,7 +84,9 @@ date in the last 30 days) and `last_exam_at` (latest exam date). Activity uses
 the Remidio exam date, the date routing windows match on, falling back to the
 routing time when the exam has no date. Profiles add the totals of their
 in-scope routes. The summary page renders this as the "Remidio API routing"
-table.
+accordion: one collapsed item per profile showing its totals, expanding to
+a compact route table (connection, synced site, device, lab unit, window,
+status, counts, remark).
 
 ```json
 "remidio_api_routes": [{

@@ -28,6 +28,30 @@
                 <option value="all">All EncounterSets, including ungraded</option>
               </select>
             </div>
+            {% for source in ["Remidio", "WAI"] %}
+            <div class="col-12">
+              <fieldset class="border rounded p-3">
+                <legend class="h6 float-none w-auto px-1 mb-1">{{ source }} AI results</legend>
+                <div class="row g-2">
+                  {% for item in result_filters if item.source == source %}
+                  <div class="col-md-4">
+                    <label class="form-label small mb-1" for="{{ item.key }}">{{ item.label }}</label>
+                    <select class="form-select form-select-sm" id="{{ item.key }}" name="{{ item.key }}">
+                      <option value="all" selected>Any</option>
+                      {% for option in item.options %}
+                      <option value="{{ option.value }}">{{ option.label }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  {% endfor %}
+                </div>
+                <div class="form-text">
+                  {% if source == "Remidio" %}Remidio API result first, falling back to the OCR'd report. DR and AMD refer only when signs are detected; image warnings apply to any result.{% else %}Madhunetra DR/DME and WAI glaucoma; an encounter takes its worst image.{% endif %}
+                  Filters combine. Image exports add <code>ai_results.csv</code>. Use "All EncounterSets" above to include ungraded encounters.
+                </div>
+              </fieldset>
+            </div>
+            {% endfor %}
             <div class="col-12">
               <div id="export-preview" class="alert alert-light border mb-0" role="status">Choose filters to preview the export.</div>
             </div>

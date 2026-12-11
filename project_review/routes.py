@@ -10,6 +10,7 @@ from db_transaction_manager import transaction_scope
 from authz.project_access import project_capabilities
 
 from .exceptions import ProjectReviewNotFound
+from .result_filters import result_filter_choices
 from .service import get_gradings, get_summary, get_uploads, list_projects
 from . import bp
 
@@ -114,7 +115,10 @@ def export(project_id: int):
             projects = list_projects(db, user=current_user)
     except ProjectReviewNotFound:
         abort(404)
-    return render_template("projects/export.html", data=data, projects=projects, capabilities=capabilities)
+    return render_template(
+        "projects/export.html", data=data, projects=projects, capabilities=capabilities,
+        result_filters=result_filter_choices(),
+    )
 
 
 def _project_landing_url(project_id: int, capabilities) -> str:

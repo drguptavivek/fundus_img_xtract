@@ -33,6 +33,50 @@ and Lab Unit scope.
   - `any_graded`: at least one saved Grade row on any encounter/image task;
   - `completed`: at least one task exists and every encounter/image task is
     in `final` state.
+- Remidio / WAI AI result filters, each optional (default `all`). They
+  combine with AND, and unknown values return `400`. Ungraded encounters are
+  common, so pair them with `grading_filter=all`. Classification lives in
+  `project_review/result_filters.py`; `GET .../exports/result-filters` lists
+  every option.
+
+  Remidio (Medios AI report from the Remidio API, `remidio_reports` type
+  `mediosAIReport`, falling back to the OCR'd report text matched on its
+  leading phrase when the encounter has no API result):
+
+  | Parameter | Values |
+  |---|---|
+  | `remidio_dr` | `signs_detected` ("Signs of DR detected" / "Signs of DR or AMD detected"), `no_signs` |
+  | `remidio_dr_warning` | `missing_images` (`inputSufficient=false`, API only), `poor_quality` (`qualitySufficient=false` or OCR "Images insufficient…"), `none` |
+  | `remidio_amd` | `refer` (either type), `dr_or_amd` (DR and AMD refer), `amd_only` (AMD refer without DR), `no_signs` |
+  | `remidio_amd_warning` | as `remidio_dr_warning`; the OCR warning must say "DR and AMD screening" |
+  | `remidio_glaucoma` | `refer`, `signs_detected` (immediate or disc suspect), `immediate`, `disc_suspect`, `poor_quality`, `image_missing`, `no_refer` (from `gmaResult.patientLevelResult` or OCR text) |
+  | `remidio_glaucoma_warning` | `missing_images`, `poor_quality`, `none` (OCR warning or the matching glaucoma result) |
+
+  Remidio refers DR and AMD only when it detects signs. Quality and
+  missing-image problems are warnings that can attach to any result. Glaucoma
+  refers for signs, poor quality or a missing image.
+
+  WAI (an encounter takes its worst image):
+
+  | Parameter | Values |
+  |---|---|
+  | `wai_dr` | `any_dr`, `referable` (moderate NPDR or worse), `severe_or_pdr`, `pdr`, `severe_npdr`, `moderate_npdr`, `mild_dr`, `no_dr`, `not_gradable` (Madhunetra `dr` target) |
+  | `wai_dme` | `dme_present`, `no_dme`, `not_gradable` (Madhunetra `dme` target) |
+  | `wai_glaucoma` | `glaucoma`, `suspect`, `normal` (AI grades, `role_slot='ai'`, on glaucoma tasks) |
+
+  An image export with any of these filters also writes `ai_results.csv`,
+  beside the ZIPs and inside `1.zip`. It has one row per exported encounter:
+  `encounter_uuid`, `capture_date`, each filter's category and label
+  (`no_result` when that source has nothing), `image_count` and `image_files`.
+
+Example: `GET /api/projects/3/exports/preview?grading_filter=all&remidio_amd=amd_only&remidio_amd_warning=none`
+
+## `GET /api/projects/<project_id>/exports/result-filters`
+
+Same authorization as the preview. Returns
+`{"success": true, "data": [{"key", "source", "label", "options": [{"value", "label"}]}]}`
+for every AI result filter. Unknown projects, or callers without export
+authority, get `404`.
 
 ## `GET /api/projects/<project_id>/exports/preview`
 
@@ -51,7 +95,9 @@ JSON request:
   "kind": "workbook",
   "date_from": "2026-09-01",
   "date_to": "2026-09-30",
-  "grading_filter": "any_graded"
+  "grading_filter": "any_graded",
+  "remidio_amd": "refer",
+  "wai_dr": "referable"
 }
 ```
 

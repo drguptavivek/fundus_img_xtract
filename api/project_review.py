@@ -29,6 +29,7 @@ from project_review.export_service import (
     project_export_preview,
     validate_export_request,
 )
+from project_review.result_filters import FILTER_KEYS as RESULT_FILTER_KEYS, result_filter_choices
 from werkzeug.utils import secure_filename
 
 from . import api_bp
@@ -55,6 +56,7 @@ def _project_export_request(project_id: int, actor_user_id: int, *, kind: str | 
         date_from=date.fromisoformat(payload["date_from"]) if payload.get("date_from") else None,
         date_to=date.fromisoformat(payload["date_to"]) if payload.get("date_to") else None,
         grading_filter=str(payload.get("grading_filter", "any_graded")),
+        result_filters={key: payload.get(key) for key in RESULT_FILTER_KEYS},
     )
 
 
@@ -166,6 +168,16 @@ def project_export_preview_api(project_id: int):
         })
 
 
+@api_bp.route("/projects/<int:project_id>/exports/result-filters", methods=["GET"])
+@login_required
+def project_export_result_filters_api(project_id: int):
+    """Remidio / WAI AI result filters accepted by the preview and create endpoints."""
+    with transaction_scope() as db:
+        if not authorized_project_export_labs(db, actor=current_user, project_id=project_id):
+            return jsonify({"success": False, "error": "Project not found."}), 404
+    return jsonify({"success": True, "data": list(result_filter_choices())})
+
+
 @api_bp.route("/projects/<int:project_id>/exports", methods=["POST"])
 @login_required
 def create_project_export(project_id: int):
@@ -204,6 +216,7 @@ def create_project_export(project_id: int):
         "date_from": export_request.date_from.isoformat() if export_request.date_from else None,
         "date_to": export_request.date_to.isoformat() if export_request.date_to else None,
         "grading_filter": export_request.grading_filter,
+        "result_filters": dict(export_request.result_filters),
     }
     enqueue_project_export(current_app._get_current_object(), job_token, request_data)
     return jsonify({

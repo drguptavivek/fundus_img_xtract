@@ -5,9 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import pandas as pd
+from zipfile import ZIP_DEFLATED, ZipFile
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -42,12 +43,20 @@ from remote_inference.models import (
     ProjectManualRemoteInferenceWorkflow,
 )
 from review.discrepancy_export import EXPORT_DIR, _write_zips
+from .result_filters import (
+    FILTER_KEYS,
+    encounter_result_categories,
+    parse_result_filters,
+    result_filter_conditions,
+    result_filter_label,
+)
 from .export_artifacts import record_export_scope
 
 
 EXPORT_KINDS = frozenset({"workbook", "images"})
 GRADING_FILTERS = frozenset({"all", "any_graded", "completed"})
 MAX_IMAGE_EXPORT_ENCOUNTERS = 250
+AI_RESULTS_MANIFEST = "ai_results.csv"
 
 
 @dataclass(frozen=True)
@@ -58,6 +67,8 @@ class ProjectExportRequest:
     date_from: date | None
     date_to: date | None
     grading_filter: str
+    # Remidio / WAI AI result filters: ((filter_key, option), ...); see result_filters.py.
+    result_filters: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,7 @@ class ProjectExportHistoryItem:
 def validate_export_request(
     *, project_id: int, actor_user_id: int, kind: str,
     date_from: date | None, date_to: date | None, grading_filter: str,
+    result_filters: Mapping[str, Any] | None = None,
 ) -> ProjectExportRequest:
     if kind not in EXPORT_KINDS:
         raise ValueError("Invalid export type.")
@@ -79,7 +91,10 @@ def validate_export_request(
         raise ValueError("Invalid grading filter.")
     if date_from and date_to and date_from > date_to:
         raise ValueError("The start date must be on or before the end date.")
-    return ProjectExportRequest(project_id, actor_user_id, kind, date_from, date_to, grading_filter)
+    return ProjectExportRequest(
+        project_id, actor_user_id, kind, date_from, date_to, grading_filter,
+        parse_result_filters(result_filters or {}),
+    )
 
 
 def authorized_project_export_labs(db, *, actor: User, project_id: int) -> frozenset[int]:
@@ -102,6 +117,7 @@ def run_project_export_job(job_token: str, request_data: dict[str, Any]) -> None
             date_from=date.fromisoformat(request_data["date_from"]) if request_data.get("date_from") else None,
             date_to=date.fromisoformat(request_data["date_to"]) if request_data.get("date_to") else None,
             grading_filter=str(request_data["grading_filter"]),
+            result_filters=request_data.get("result_filters") or {},
         )
         with get_db_session() as db:
             actor = db.get(User, request.actor_user_id)
@@ -147,7 +163,10 @@ def run_project_export_job(job_token: str, request_data: dict[str, Any]) -> None
                 if request_data.get("sync_grant_uuid"):
                     _write_sync_duckdb(db, request.project_id, allowed_labs, grant_pii_labs, export_dir)
             else:
-                _write_image_bundle(export_dir, encounters, images, tasks)
+                categories = (
+                    encounter_result_categories(db, encounter_ids) if request.result_filters else None
+                )
+                _write_image_bundle(export_dir, encounters, images, tasks, result_categories=categories)
             record_export_scope(
                 export_dir, project_id=request.project_id, user_id=request.actor_user_id,
                 lab_unit_ids=allowed_labs, pii_lab_unit_ids=grant_pii_labs,
@@ -290,6 +309,8 @@ def _encounters(db, request: ProjectExportRequest, allowed_labs: frozenset[int])
         statement = statement.where(has_grade)
     elif request.grading_filter == "completed":
         statement = statement.where(has_task, ~incomplete_task)
+    for condition in result_filter_conditions(request.result_filters):
+        statement = statement.where(condition)
     return list(
         db.execute(
             statement.options(
@@ -696,7 +717,8 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
             pd.DataFrame(rows).to_excel(writer, sheet_name=sheet, index=False)
 
 
-def _write_image_bundle(export_dir: Path, encounters, images, tasks) -> None:
+def _write_image_bundle(export_dir: Path, encounters, images, tasks, result_categories=None) -> None:
+    """Zip images and annotations; with ``result_categories``, add the AI result manifest."""
     encounter_uuids = {item.id: item.uuid for item in encounters}
     image_payload = []
     for image in images:
@@ -733,5 +755,37 @@ def _write_image_bundle(export_dir: Path, encounters, images, tasks) -> None:
     )
     warnings.extend(write_coco_exports(manifest, exported_images, export_dir))
     write_annotator_exports(manifest, exported_images, export_dir)
+    if result_categories is not None:
+        manifest_path = export_dir / AI_RESULTS_MANIFEST
+        _write_ai_results_manifest(manifest_path, encounters, images, result_categories)
+        if _zip_paths:
+            with ZipFile(_zip_paths[0], "a", compression=ZIP_DEFLATED) as archive:
+                archive.write(manifest_path, AI_RESULTS_MANIFEST)
     if warnings:
         (export_dir / "warnings.txt").write_text("\n".join(warnings), encoding="utf-8")
+
+
+def _write_ai_results_manifest(path: Path, encounters, images, result_categories) -> None:
+    """One row per exported encounter: each Remidio/WAI result category and its exported image names."""
+    image_names: dict[int, list[str]] = {}
+    for image in images:
+        image_names.setdefault(image.patient_encounter_id, []).append(_export_filename(image))
+    rows = []
+    for encounter in encounters:
+        categories = result_categories.get(encounter.id, {})
+        row = {
+            "encounter_uuid": encounter.uuid,
+            "capture_date": encounter.capture_date_dt.isoformat() if encounter.capture_date_dt else None,
+        }
+        for key in FILTER_KEYS:
+            category = categories.get(key, "no_result")
+            row[key] = category
+            row[f"{key}_label"] = result_filter_label(key, category)
+        names = image_names.get(encounter.id, [])
+        row["image_count"] = len(names)
+        row["image_files"] = ";".join(names)
+        rows.append(row)
+    columns = ["encounter_uuid", "capture_date"]
+    for key in FILTER_KEYS:
+        columns += [key, f"{key}_label"]
+    pd.DataFrame(rows, columns=columns + ["image_count", "image_files"]).to_csv(path, index=False)

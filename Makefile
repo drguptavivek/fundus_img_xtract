@@ -3,6 +3,8 @@ TAIL ?= 200
 SERVICES ?= web celery-ocr-worker celery-general-worker celery-beat
 CELERY_SERVICES ?= celery-ocr-worker celery-general-worker celery-beat
 BUILDERS ?= web-venv-builder ocr-venv-builder general-venv-builder beat-venv-builder
+WEB_REF ?= HEAD
+WEB_UPDATE_ARGS ?=
 PYTEST_ARGS ?= tests/
 FLASK_ARGS ?= --help
 SCRIPT ?=
@@ -49,6 +51,10 @@ restart: ## Restart the main application services.
 .PHONY: restart-web
 restart-web: ## Restart only the web container (runs alembic upgrade head on the live DB).
 	$(COMPOSE) restart web
+
+.PHONY: update-web
+update-web: ## Roll web through HAProxy. Set WEB_REF or WEB_UPDATE_ARGS=--check to stage only.
+	UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/.uv-cache}" uv run --no-project python scripts/update_web.py --compose "$(COMPOSE)" --ref "$(WEB_REF)" $(WEB_UPDATE_ARGS)
 
 .PHONY: restart-celery
 restart-celery: ## Restart Celery worker and beat services.

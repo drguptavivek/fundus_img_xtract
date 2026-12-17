@@ -44,6 +44,21 @@ docker compose exec -T haproxy sh -c 'printf "set server fundus_web/current stat
 
 Once the primary is running the new release and passes health checks, switch it back to `ready` and check that requests reach it before retiring the standby. Keep HAProxy running during worker replacements. Start the replacement workers before giving the old ones a warm shutdown. Stop the old Beat before starting its replacement.
 
+### Rolling web updates
+
+Run from the deployment checkout with the local HAProxy override active:
+
+```sh
+make update-web WEB_UPDATE_ARGS=--check
+make update-web
+```
+
+Both commands stage a snapshot of the selected Git commit. Set `WEB_REF=upstream/main` to use a fetched upstream commit without changing the checkout first. The builder uses the release's `requirements-web.txt` and reuses the dependency volume for identical requirements. Configuration, uploaded files, and logs remain mounted from the deployment checkout.
+
+The check starts an isolated candidate on `127.0.0.1:5002`, verifies its HTTP health and database revision, and stops it without moving traffic. The live update stages the HAProxy standby, switches new connections to it, waits for the existing primary requests to finish, and replaces the primary. It returns traffic to the replacement before stopping the standby. HAProxy and Celery remain running. The command requires the selected release to match the live database revision. Schedule database migrations and any supporting runtime image or worker changes separately.
+
+Releases and previous local Compose settings are retained under `backups/web-deploy/`. If the replacement cannot be verified after the switch, the script keeps the verified standby serving and prints the path to the previous settings. To recover, restore that local override, recreate `web` while the standby serves, and set HAProxy's primary back to `ready` after it passes health checks. The loopback standby uses one Gunicorn worker while the primary is replaced.
+
 ## 1. Prepare environment variables
 
 1. Copy `deploy.config.env.example` to `deploy.config.env` (non-sensitive runtime config).

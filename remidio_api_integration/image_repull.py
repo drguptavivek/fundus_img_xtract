@@ -58,6 +58,7 @@ class Candidate:
     remidio_image_id: str
     path: Path
     encounter_id: int = 0
+    encounter_set_image_id: int = 0
 
 
 @dataclass
@@ -135,6 +136,7 @@ def _damaged_groups(*, limit_images: int, before: date | None, summary: RepullSu
                 EncounterSetImage.folder_rel,
                 EncounterSetImage.original_filename,
                 EncounterSetImage.patient_encounter_id,
+                EncounterSetImage.id,
             )
             .join(RemidioExam, RemidioExam.id == RemidioImage.remidio_exam_id)
             .outerjoin(RemidioSite, RemidioSite.id == RemidioExam.remidio_site_id)
@@ -145,7 +147,7 @@ def _damaged_groups(*, limit_images: int, before: date | None, summary: RepullSu
         if before is not None:
             statement = statement.where(RemidioExam.exam_date < datetime.combine(before, clock.min, tzinfo=timezone.utc))
         current_day = None
-        for image_id, connection_id, site, exam_date, folder_rel, filename, encounter_id in db.execute(statement).yield_per(2000):
+        for image_id, connection_id, site, exam_date, folder_rel, filename, encounter_id, esi_id in db.execute(statement).yield_per(2000):
             key = (connection_id, site, exam_date.date())
             if found >= limit_images and key[2] != current_day:
                 break  # finish the whole day (every site) being collected, then stop: ``before`` is a day cursor
@@ -159,7 +161,7 @@ def _damaged_groups(*, limit_images: int, before: date | None, summary: RepullSu
             if not has_default_quality_75_tables(head):
                 summary.already_ok += 1
                 continue
-            groups.setdefault(key, []).append(Candidate(str(image_id), path, encounter_id))
+            groups.setdefault(key, []).append(Candidate(str(image_id), path, encounter_id, esi_id))
             summary.candidates += 1
             found += 1
             current_day = key[2]
@@ -216,6 +218,10 @@ def _repair_one(client: RemidioClient, candidate: Candidate, url: str | None, su
             image.verify()
         bytes_before = candidate.path.stat().st_size if candidate.path.exists() else None
         _replace_file(candidate.path, clean)
+        if candidate.encounter_set_image_id:
+            from object_storage.sync_service import sync_repulled_encounter_set_image
+
+            sync_repulled_encounter_set_image(candidate.encounter_set_image_id, clean, candidate.path)
         summary.replaced += 1
         _log_restored(candidate, bytes_before, len(clean), len(content))
     except (OSError, RemidioIntegrationError, Image.UnidentifiedImageError, SyntaxError) as exc:

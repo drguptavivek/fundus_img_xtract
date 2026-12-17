@@ -527,6 +527,22 @@ def delete_encounter(encounter_id: int):
                     sanitize_log_value(task.encounter_file_id),
                 )
 
+        # Enqueue durable cloud deletions in the same DB transaction before deleting the encounter tree
+        from encounter_sets.models import EncounterSetAttachment
+        from models import AMDReport, EncounterSetImage
+        from object_storage.sync_service import enqueue_delete_for_row
+
+        for obj in (
+            *image_files,
+            *pdf_files,
+            *dr_reports,
+            *gl_reports,
+            *db.query(AMDReport).filter(AMDReport.patient_encounter_id == encounter_id).all(),
+            *db.query(EncounterSetImage).filter(EncounterSetImage.patient_encounter_id == encounter_id).all(),
+            *db.query(EncounterSetAttachment).filter(EncounterSetAttachment.patient_encounter_id == encounter_id).all(),
+        ):
+            enqueue_delete_for_row(db, obj)
+
         # Delete the encounter (cascade will handle related database records)
         db.delete(encounter)
 
@@ -594,10 +610,14 @@ def delete_reports(encounter_id: int):
 
         deleted_count = len(dr_reports) + len(gl_reports)
 
-        # Delete all reports
+        # Delete all reports (enqueue durable cloud deletes in same transaction)
+        from object_storage.sync_service import enqueue_delete_for_row
+
         for report in dr_reports:
+            enqueue_delete_for_row(db, report)
             db.delete(report)
         for report in gl_reports:
+            enqueue_delete_for_row(db, report)
             db.delete(report)
 
         if deleted_count > 0:

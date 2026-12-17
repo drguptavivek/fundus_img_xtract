@@ -104,6 +104,11 @@ def make_celery_beat_app() -> Celery:
             "schedule": crontab(minute="*/5", hour="*"),
         }
 
+        beat_schedule["s3-sync-outbox-sweeper-15m"] = {
+            "task": "celery_tasks.tasks.s3_tasks.sweep_s3_sync_outbox_task",
+            "schedule": crontab(minute="*/15", hour="*"),
+        }
+
         if not _env_bool("CELERY_BEAT_USE_DB_SCHEDULES", "true"):
             mv_times = _parse_times(os.getenv("MATERIALIZED_VIEW_SCHEDULE_TIMES", ""))
             for idx, schedule in enumerate(_times_to_crontab(mv_times)):

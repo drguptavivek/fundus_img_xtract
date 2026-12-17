@@ -188,6 +188,9 @@ def _repair_one(client: IITKClient, candidate: Candidate, inventories: dict, sum
             image.verify()
         bytes_before = candidate.path.stat().st_size if candidate.path.exists() else None
         _replace_file(candidate.path, clean)
+        from object_storage.sync_service import sync_repulled_encounter_set_image
+
+        sync_repulled_encounter_set_image(candidate.image_id, clean, candidate.path)
         summary.replaced += 1
         _log_restored(candidate, bytes_before, len(clean), len(content))
     except (OSError, IITKIntegrationError, Image.UnidentifiedImageError, SyntaxError) as exc:

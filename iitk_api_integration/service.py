@@ -721,10 +721,13 @@ def _persist_session(
         folder_rel = f"files/encounter_sets/{now.strftime('%Y_%m_%d')}/{encounter.id}"
         image_dir = BASE_DIR / folder_rel
         image_dir.mkdir(parents=True, exist_ok=True)
+        renamed_images: list[EncounterSetImage] = []
+        created_image_ids_set: set[int] = set()
         for item in inventory.images:
             position = POSITION_ORDER[item.position]
             image = images_by_position.get(position)
             content = downloaded.get(item.position)
+            is_new_image = image is None
             if image is None:
                 if content is None:
                     continue
@@ -740,9 +743,12 @@ def _persist_session(
                 counts["images_updated"] += 1
             else:
                 counts["images_unchanged"] += 1
+            prev_orig_name = image.original_filename
             _normalize_iitk_local_filename(image, item.position)
+            if not is_new_image and image.original_filename != prev_orig_name and content is None:
+                renamed_images.append(image)
             if content is not None:
-                stored_images.append(image)
+                stored_images.append((image, is_new_image))
                 safe_content = strip_exif_data(content)
                 target = BASE_DIR / image.folder_rel / image.original_filename
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -776,8 +782,19 @@ def _persist_session(
             config.sync_started_at = now
             config.updated_at = now
         db.add_all([encounter, link])
+        db.flush()
+        from object_storage.sync_service import enqueue_sync
+
+        for img_obj, is_new_img in stored_images:
+            enqueue_sync(db, img_obj, "original", bump_generation=(not is_new_img))
+            if img_obj.thumbnail_filename:
+                enqueue_sync(db, img_obj, "thumbnail")
+        for renamed_img in renamed_images:
+            enqueue_sync(db, renamed_img, "original", bump_generation=True)
+            if renamed_img.thumbnail_filename:
+                enqueue_sync(db, renamed_img, "thumbnail")
         db.commit()
-        stored_image_ids = [image.id for image in stored_images if image.id is not None]
+        stored_image_ids = [image.id for image, _ in stored_images if image.id is not None]
 
     # Queue after the commit so the worker cannot read rows that are not yet
     # visible. Without this, IITK images were written to disk but never had

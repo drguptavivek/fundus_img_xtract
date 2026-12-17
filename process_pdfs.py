@@ -679,6 +679,11 @@ def process_all_pdfs_for_ocr(limit_filenames: set[str] | None = None):
                     report_file_name=dr_pdf_filename # Store the name of the split DR PDF
                 )
                 db_session.add(new_dr_report)
+                db_session.flush()
+                if dr_pdf_filename:
+                    from object_storage.sync_service import enqueue_sync
+
+                    enqueue_sync(db_session, new_dr_report, "original")
                 print(f"  Added Diabetic Retinopathy Report for {patient_encounter.name}.")
 
             # Process and store Glaucoma Report if found
@@ -708,6 +713,11 @@ def process_all_pdfs_for_ocr(limit_filenames: set[str] | None = None):
                     report_file_name=gl_pdf_filename # Store the name of the split Glaucoma PDF
                 )
                 db_session.add(new_glaucoma_report)
+                db_session.flush()
+                if gl_pdf_filename:
+                    from object_storage.sync_service import enqueue_sync
+
+                    enqueue_sync(db_session, new_glaucoma_report, "original")
                 print(f"  Added Glaucoma Report for {patient_encounter.name}.")
                 if vcdr_rt is not None:
                     print(f"    VCDR Right: {vcdr_rt}")

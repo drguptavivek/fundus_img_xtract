@@ -303,6 +303,23 @@ def exclude_encounter(db: Session, *, user, encounter_uuid: str, reason: str | N
 
     db.expunge(encounter)
     db.flush()
+    # Keep already-uploaded cloud objects in place (no quarantine move, no S3 delete),
+    # and cancel any pending upload outbox rows for archived media records.
+    from object_storage.sync_service import cancel_pending_uploads_for_row
+
+    _table_to_ft = {
+        "encounter_set_images": "encounter_set_image",
+        "encounter_set_attachments": "encounter_set_attachment",
+        "encounter_files": "encounter_file",
+        "encounter_file_pdfs": "encounter_file_pdf",
+        "diabetic_retinopathy_reports": "dr_report",
+        "glaucoma_reports": "glaucoma_report",
+        "amd_reports": "amd_report",
+    }
+    for tbl, ft in _table_to_ft.items():
+        for row_id, _ in snapshots.get(tbl, ()):
+            cancel_pending_uploads_for_row(db, ft, int(row_id), reason="encounter_set_excluded")
+
     archive.delete_tree(db, plan)
     db.flush()
     # Files move last: if anything above failed, nothing on disk has changed.
@@ -347,6 +364,31 @@ def restore_exclusion(db: Session, *, user, exclusion_uuid: str) -> EncounterExc
     exclusion.restored_at = utcnow()
     db.flush()
     files.apply_moves(list(exclusion.file_moves_json or []), reverse=True)
+    # Re-enqueue any unsynced variants after restoring local files; already-synced
+    # cloud objects retained in place stay valid immediately.
+    from encounter_sets.models import EncounterSetAttachment
+    from models import EncounterSetImage
+    from object_storage.sync_service import enqueue_sync
+
+    for img in db.scalars(
+        select(EncounterSetImage).where(EncounterSetImage.patient_encounter_id == exclusion.original_encounter_id)
+    ):
+        if not img.s3_object_key:
+            enqueue_sync(db, img, "original")
+        if img.edited_filename and not img.s3_object_key_edited:
+            enqueue_sync(db, img, "edited")
+        if img.thumbnail_filename:
+            if img.edited_filename and not img.s3_object_key_edited_thumbnail:
+                enqueue_sync(db, img, "edited_thumbnail")
+            elif not img.edited_filename and not img.s3_object_key_thumbnail:
+                enqueue_sync(db, img, "thumbnail")
+    for att in db.scalars(
+        select(EncounterSetAttachment).where(
+            EncounterSetAttachment.patient_encounter_id == exclusion.original_encounter_id
+        )
+    ):
+        if not att.s3_object_key:
+            enqueue_sync(db, att, "original")
     return _to_dto(db, exclusion)
 
 

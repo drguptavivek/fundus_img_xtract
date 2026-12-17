@@ -99,7 +99,12 @@ def validate_s3_config_access(image, current_user, db):
         # S3 config not found (data inconsistency)
         return False, "S3 configuration not found"
 
-    # Verify S3 config belongs to user's hospital
+    # Global and project-scoped configs are governed by project/encounter scope checks
+    # already enforced by _apply_verification_scope; only legacy hospital-scoped rows
+    # check hospital_id.
+    if s3_config.scope in ("global", "project") or s3_config.hospital_id is None:
+        return True, None
+
     if s3_config.hospital_id != current_user.hospital_id:
         import logging
         logger = logging.getLogger("verify_encounter_set")
@@ -1412,12 +1417,6 @@ def save_edit(uuid):
         if missing_fields:
             return _missing_routing_metadata_response(missing_fields)
 
-        if img.s3_config_id or img.s3_object_key:
-            return jsonify({
-                "success": False,
-                "message": "Image editing is currently available only for locally stored EncounterSet images.",
-            }), 409
-
         image_data = data.get("image_data")
         if not image_data:
             return jsonify({"success": False, "message": "No image data provided."}), 400
@@ -1500,6 +1499,18 @@ def save_edit(uuid):
         # Never leave an original/stale thumbnail attached to a newly edited image.
         img.thumbnail_filename = thumbnail_filename
         img.is_reviewed = True
+        db.flush()
+        from object_storage.sync_service import enqueue_sync
+
+        enqueue_sync(
+            db,
+            img,
+            "edited",
+            bump_generation=True,
+            clear_variants=("edited", "edited_thumbnail"),
+        )
+        if thumbnail_filename:
+            enqueue_sync(db, img, "edited_thumbnail")
         bump_media_cache_version(str(img.uuid))
 
         return jsonify({"success": True, "message": "Image saved and marked reviewed."})
@@ -1669,6 +1680,19 @@ def restore_original(uuid):
                 img.uuid,
                 exc,
             )
+        db.flush()
+        from object_storage.sync_service import (
+            bump_row_generation_and_clear_variants,
+            enqueue_sync,
+        )
+
+        bump_row_generation_and_clear_variants(
+            db,
+            img,
+            clear_variants=("edited", "edited_thumbnail"),
+        )
+        if img.thumbnail_filename:
+            enqueue_sync(db, img, "thumbnail")
         bump_media_cache_version(str(img.uuid))
 
         return jsonify({"success": True, "message": "Original image restored."})

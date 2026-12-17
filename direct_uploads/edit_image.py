@@ -221,6 +221,14 @@ def restore_original(upload_id: int):
             # Update the database
             upload.edited_filename = None
             upload.edited_thumbnail_filename = None
+            db.flush()
+            from object_storage.sync_service import bump_row_generation_and_clear_variants
+
+            bump_row_generation_and_clear_variants(
+                db,
+                upload,
+                clear_variants=("edited", "edited_thumbnail"),
+            )
             db.commit()
             bump_media_cache_version(str(upload.uuid))
 

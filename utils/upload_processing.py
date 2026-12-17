@@ -72,6 +72,13 @@ def process_file_visual(
         if success:
             record.thumbnail_filename = thumb_filename
             result["thumbnail"] = thumb_filename
+            db_session.flush()
+            try:
+                from object_storage.sync_service import enqueue_sync
+
+                enqueue_sync(db_session, record, "thumbnail")
+            except Exception as sync_exc:  # noqa: BLE001 - never break local thumbnail commit
+                logger.warning("Failed to enqueue thumbnail cloud sync for %s:%s: %s", file_type, file_id, sanitize_log_value(sync_exc))
             # Commit the thumbnail update immediately so UI sees it
             db_session.commit() 
         else:
@@ -186,6 +193,15 @@ def process_file_data_pipeline(
             result["strip_ok"] = True
         except Exception as e:
             logger.error(f"Failed to strip EXIF from {path}: {sanitize_log_value(e)}")
+
+    if run_strip and result["strip_ok"]:
+        try:
+            from object_storage.sync_service import enqueue_sync
+
+            sync_variant = "edited" if image_variant == "edited" else "original"
+            enqueue_sync(db_session, record, sync_variant)
+        except Exception as sync_exc:  # noqa: BLE001 - never break local pipeline
+            logger.warning("Failed to enqueue cloud sync for %s:%s: %s", file_type, file_id, sanitize_log_value(sync_exc))
 
     if commit:
         db_session.commit()

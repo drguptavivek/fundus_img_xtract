@@ -1284,10 +1284,23 @@ def restore_original_anonymized_image(uuid: UUID):
             db_session.rollback()
             return jsonify({"error": "Failed to delete edited file. Original not restored."}), 500
 
+        if upload.edited_thumbnail_filename:
+            try:
+                edited_file_path.with_name(upload.edited_thumbnail_filename).unlink(missing_ok=True)
+            except OSError as thumb_exc:
+                editing_logger.warning("Failed to delete edited thumbnail %s: %s", upload.edited_thumbnail_filename, thumb_exc)
+
         # Now update DB to reflect original restored
         upload.edited_filename = None
-        # If you also store a boolean column, uncomment:
-        # upload.has_edited = False
+        upload.edited_thumbnail_filename = None
+        db_session.flush()
+        from object_storage.sync_service import bump_row_generation_and_clear_variants
+
+        bump_row_generation_and_clear_variants(
+            db_session,
+            upload,
+            clear_variants=("edited", "edited_thumbnail"),
+        )
 
         try:
             db_session.commit()

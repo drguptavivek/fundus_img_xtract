@@ -153,6 +153,11 @@ def make_celery_app() -> Celery:
             "schedule": crontab(minute="*/5", hour="*"),
         }
 
+        beat_schedule["s3-sync-outbox-sweeper-15m"] = {
+            "task": "celery_tasks.tasks.s3_tasks.sweep_s3_sync_outbox_task",
+            "schedule": crontab(minute="*/15", hour="*"),
+        }
+
         # Package update scan - daily at 3 AM UTC
         beat_schedule["package-update-scan-daily"] = {
             "task": "celery_tasks.tasks.package_update_tasks.run_package_update_scan_task",

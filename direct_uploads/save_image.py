@@ -194,6 +194,18 @@ def save_edited_image(upload_id: int):
                     sanitize_log_value(upload_id),
                     sanitize_log_value(e),
                 )
+            db.flush()
+            from object_storage.sync_service import enqueue_sync
+
+            enqueue_sync(
+                db,
+                upload,
+                "edited",
+                bump_generation=True,
+                clear_variants=("edited", "edited_thumbnail"),
+            )
+            if edited_thumbnail_filename:
+                enqueue_sync(db, upload, "edited_thumbnail")
             db.commit()
             bump_media_cache_version(str(upload.uuid))
 

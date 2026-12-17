@@ -1025,7 +1025,13 @@ def ingest_zip_atomic(zip_path: Path, session: Session, upload_context: dict | N
             # Link to Encounter
             new_patient_encounter.encounter_files = files_to_add
             new_patient_encounter.encounter_file_pdfs = files_to_add_pdfs
-            
+            session.flush()
+            if files_to_add_pdfs:
+                from object_storage.sync_service import enqueue_sync
+
+                for ef_pdf in files_to_add_pdfs:
+                    enqueue_sync(session, ef_pdf, "original")
+
             # Commit Transaction
             session.commit()
             

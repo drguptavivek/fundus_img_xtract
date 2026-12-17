@@ -438,11 +438,21 @@ def api_object_storage_sync_items():
 @roles_required("admin")
 def api_retry_object_storage_sync_item(sync_id: int):
     try:
+        from object_storage.sync_service import dispatch_sync_task
+
         with transaction_scope() as db:
             item = reset_sync_item_for_retry(db, sync_id)
             item_id = item.id
+            operation = item.operation
             status = item.status
-        return jsonify({"success": True, "sync_id": item_id, "status": status, "message": "Sync item queued for retry."})
+        dispatched = dispatch_sync_task(operation, item_id)
+        return jsonify({
+            "success": True,
+            "sync_id": item_id,
+            "status": status,
+            "dispatched": dispatched,
+            "message": "Sync item queued for retry.",
+        })
     except ObjectStorageError as exc:
         return _error_response(exc)
 
@@ -451,11 +461,24 @@ def api_retry_object_storage_sync_item(sync_id: int):
 @roles_required("admin")
 def api_retry_all_failed_object_storage_syncs():
     try:
+        from models import S3SyncStatus
+        from object_storage.sync_service import dispatch_sync_task
+
         data = _payload() if (request.is_json or request.form) else {}
         s3_config_id = _optional_int(data.get("s3_config_id"), field_name="s3_config_id")
         project_id = _optional_int(data.get("project_id"), field_name="project_id")
         with transaction_scope() as db:
             ids = reset_failed_syncs_for_retry(db, s3_config_id=s3_config_id, project_id=project_id)
-        return jsonify({"success": True, "requeued_count": len(ids), "message": f"Re-queued {len(ids)} failed sync item(s)."})
+            ops = {
+                row.id: row.operation
+                for row in db.query(S3SyncStatus).filter(S3SyncStatus.id.in_(ids)).all()
+            } if ids else {}
+        dispatched = sum(1 for sid in ids if dispatch_sync_task(ops.get(sid, "upload"), sid))
+        return jsonify({
+            "success": True,
+            "requeued_count": len(ids),
+            "dispatched_count": dispatched,
+            "message": f"Re-queued {len(ids)} failed sync item(s).",
+        })
     except ObjectStorageError as exc:
         return _error_response(exc)

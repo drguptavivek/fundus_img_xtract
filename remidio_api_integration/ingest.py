@@ -474,6 +474,9 @@ def _ingest_report(
         )
         db.add(attachment)
         db.flush()
+        from object_storage.sync_service import enqueue_sync
+
+        enqueue_sync(db, attachment, "original")
 
         report.encounter_set_attachment_id = attachment.id
         report.downloaded_at = utcnow()

@@ -589,6 +589,11 @@ def dashboard():
                             u.id, u.folder_rel, u.filename, e
                         )
 
+                    # Durable cloud delete outbox rows in the same DB transaction before deleting row
+                    from object_storage.sync_service import enqueue_delete_for_row
+
+                    enqueue_delete_for_row(db_session, u)
+
                     # Collect all upload IDs that will be deleted
                 deleted_upload_ids = [u.id for u in deletable_uploads]
 

@@ -302,6 +302,11 @@ def _create_images(
         )
         session.add(image)
         session.flush()
+        from object_storage.sync_service import enqueue_sync
+
+        enqueue_sync(session, image, "original")
+        if thumbnail_filename:
+            enqueue_sync(session, image, "thumbnail")
         image_ids.append(image.id)
     return image_ids
 
@@ -349,6 +354,9 @@ def _create_metadata_attachment(
     )
     session.add(attachment)
     session.flush()
+    from object_storage.sync_service import enqueue_sync
+
+    enqueue_sync(session, attachment, "original")
     return attachment.id
 
 

@@ -195,7 +195,7 @@ def reconcile_existing_exams(
     dry_run: bool,
     update_metadata: bool,
     update_files: bool,
-) -> tuple[dict[str, int], dict[int, set[int]]]:
+) -> tuple[dict[str, int], dict[int, set[int]], set[int]]:
     by_exam_id = {payload.remidio_exam_id: payload for payload in payloads}
     statement = (
         select(RemidioExam, RemidioApiExamEncounter.patient_encounter_id, RemidioApiExamEncounter.remidio_api_binding_id)
@@ -217,8 +217,8 @@ def reconcile_existing_exams(
         routes_by_exam.setdefault(exam.id, set()).add(binding_id)
 
     assets = _MutableSummary(exams_seen=len(by_exam_id))
-    changed = 0
-    metadata_updated = 0
+    mrns_updated: set[int] = set()
+    tabular_updated: set[int] = set()
     for exam, encounter_ids in encounters_by_exam.items():
         payload = by_exam_id[exam.remidio_exam_id]
         if update_files:
@@ -233,23 +233,23 @@ def reconcile_existing_exams(
         if mrn:
             if not dry_run:
                 exam.remidio_patient_mrn = mrn
-            changed += _sync_linked_encounter_mrn(
+            mrns_updated.update(_sync_linked_encounter_mrn(
                 db, exam, mrn, encounter_ids=encounter_ids, actor_user_id=actor_user_id,
                 pull_source=payload.pull_source, dry_run=dry_run,
-            )
+            ))
         if not dry_run:
-            metadata_updated += refresh_linked_tabular_data(db, payload, encounter_ids)
+            tabular_updated.update(refresh_linked_tabular_data(db, payload, encounter_ids))
     summary = assets.to_immutable().as_dict()
     summary["linked_exams_matched"] = len(encounters_by_exam)
     if update_metadata:
-        summary["mrns_changed"] = changed
+        summary["mrns_changed"] = len(mrns_updated)
         if not dry_run:
-            summary["metadata_updated"] = metadata_updated
+            summary["metadata_updated"] = len(tabular_updated)
     db.flush()
-    return summary, routes_by_exam
+    return summary, routes_by_exam, mrns_updated | tabular_updated
 
 
-def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encounter_ids: set[int]) -> int:
+def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encounter_ids: set[int]) -> set[int]:
     mapped = map_exam_payload(payload.raw_json, site_custom_identifier=payload.site_custom_identifier)
     patient_fields = {
         key: value for key, value in mapped.patient.items()
@@ -260,14 +260,14 @@ def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encoun
         if key in {"exam_code", "remidio_exam_report_datetime", "exam_state", "medical_history"}
     }
     if not patient_fields and not exam_fields:
-        return 0
+        return set()
     db.flush()
     encounters = db.scalars(
         select(PatientEncounters).where(PatientEncounters.id.in_(encounter_ids))
         .order_by(PatientEncounters.id).with_for_update(of=PatientEncounters)
         .execution_options(populate_existing=True)
     )
-    changed = 0
+    changed: set[int] = set()
     for encounter in encounters:
         metadata = encounter.metadata_json or {}
         updated = dict(metadata)
@@ -279,14 +279,14 @@ def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encoun
         if updated != metadata or name != encounter.name:
             encounter.metadata_json = updated
             encounter.name = name
-            changed += 1
+            changed.add(encounter.id)
     return changed
 
 
 def _sync_linked_encounter_mrn(
     db: Session, exam: RemidioExam, mrn: str, *, encounter_ids: set[int] | None,
     actor_user_id: int | None, pull_source: str, dry_run: bool = False,
-) -> int:
+) -> set[int]:
     # Compare against the encounter itself: a prior pull may already have
     # corrected the staging row while leaving the linked encounter stale.
     routed_ids = select(RemidioApiExamEncounter.patient_encounter_id).where(
@@ -313,7 +313,7 @@ def _sync_linked_encounter_mrn(
         query = query.filter(PatientEncounters.id.in_(encounter_ids))
     query = query.order_by(PatientEncounters.id)
     if dry_run:
-        return query.count()
+        return set(db.scalars(query.with_entities(PatientEncounters.id).statement))
     encounters = query.with_for_update(of=PatientEncounters).populate_existing().all()
     for encounter in encounters:
         old_mrn = encounter.patient_id
@@ -342,7 +342,7 @@ def _sync_linked_encounter_mrn(
             "changes": changes,
         })
         db.add(audit)
-    return len(encounters)
+    return {encounter.id for encounter in encounters}
 
 
 def _site_cache(db: Session, connection_id: int) -> dict[str, int]:

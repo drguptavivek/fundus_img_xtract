@@ -402,7 +402,12 @@
     form.querySelector('[data-remidio-action-description]').textContent = description;
     form.querySelector('[data-fetch-missing-remidio-modal-status]').textContent = '';
     form.querySelector('[data-source-sync-progress]').classList.add('d-none');
-    form.querySelector('button[type="submit"]').disabled = false;
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = false;
+    submit.classList.remove('d-none');
+    const dismiss = form.querySelector('[data-source-sync-dismiss]');
+    dismiss.textContent = 'Cancel';
+    dismiss.className = 'btn btn-outline-secondary';
   });
 
   async function pollSourceSync(form, url) {
@@ -413,6 +418,7 @@
     const status = form.querySelector('[data-fetch-missing-remidio-modal-status]');
     const pageStatus = document.querySelector('[data-remidio-fetch-status]');
     const submit = form.querySelector('button[type="submit"]');
+    const dismiss = form.querySelector('[data-source-sync-dismiss]');
     try {
       const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store'});
       const payload = await response.json();
@@ -420,6 +426,7 @@
       if (!form.isConnected || form.dataset.progressUrl !== url) return;
       const jobs = payload.data.jobs;
       const active = jobs.some(function (job) { return ['queued', 'processing'].includes(job.status); });
+      const metadataOnly = form.elements.mode.value === 'update_existing_metadata';
       const total = jobs.reduce(function (count, job) { return count + job.total; }, 0);
       const finished = jobs.reduce(function (count, job) { return count + job.finished; }, 0);
       const percent = total ? Math.round(100 * finished / total) : 0;
@@ -429,15 +436,23 @@
       details.replaceChildren(...jobs.map(function (job) {
         const line = document.createElement('div');
         const state = job.status.replaceAll('_', ' ');
+        const updated = job.metadata_records_updated;
+        const recordLabel = (metadataOnly ? '' : 'metadata ') + (updated === 1 ? 'record' : 'records');
+        const recordCount = Number.isInteger(updated)
+          ? ' · ' + updated + ' ' + recordLabel + ' updated' : '';
         line.textContent = job.source + ' · ' + state + ' · ' + job.finished + '/' + job.total + ' items finished'
+          + recordCount
           + (job.failed ? ' · ' + job.failed + ' with errors' : '')
           + (job.error ? ' · ' + job.error : '');
         return line;
       }));
       const hasErrors = jobs.some(function (job) { return job.failed || ['failed', 'partial_error'].includes(job.status); });
       const stopped = jobs.some(function (job) { return ['cancelled', 'paused'].includes(job.status); });
+      const noChanges = metadataOnly && jobs.length > 0
+        && jobs.every(function (job) { return job.metadata_records_updated === 0; });
       status.textContent = active ? 'Sync in progress…' : hasErrors ? 'Sync ended with errors.'
-        : stopped ? 'Sync stopped.' : 'Sync complete. Reload to see updated encounters.';
+        : stopped ? 'Sync stopped.' : noChanges ? 'Sync complete. No records changed.'
+        : 'Sync complete. Reload to see updated encounters.';
       if (pageStatus) {
         pageStatus.textContent = status.textContent;
         pageStatus.className = 'small text-muted';
@@ -446,6 +461,9 @@
         window.setTimeout(function () { if (form.isConnected) pollSourceSync(form, url); }, 2500);
       } else {
         delete form.dataset.progressUrl;
+        submit.classList.add('d-none');
+        dismiss.textContent = 'OK';
+        dismiss.className = 'btn btn-primary';
       }
     } catch (error) {
       status.textContent = error.message + ' Retrying…';
@@ -484,6 +502,7 @@
       const payload = await response.json().catch(function () { return {}; });
       if (!response.ok || payload.success === false) throw new Error(payload.message || payload.error || 'Could not create sync job.');
       form.dataset.progressUrl = payload.data.progress_url;
+      form.querySelector('[data-source-sync-dismiss]').textContent = 'Close';
       form.querySelector('[data-source-sync-progress]').classList.remove('d-none');
       modalStatus.textContent = 'Sync queued. You can close this dialog while the job runs.';
       pollSourceSync(form, form.dataset.progressUrl);

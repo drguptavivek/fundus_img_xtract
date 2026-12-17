@@ -652,10 +652,14 @@ def test_routing_profile_sync_fetches_and_saves_scoped_encounter_set(db_session,
     metadata = service._run_routing_profile_sync_payload({**request, "mode": "update_existing_metadata"})
     assert metadata["groups"][0]["ingest"] is None
     assert metadata["groups"][0]["pull"]["summary"]["mrns_changed"] == 1
+    assert metadata["groups"][0]["pull"]["summary"]["metadata_updated"] == 1
+    assert metadata["groups"][0]["pull"]["metadata_record_ids_updated"] == [encounter.id]
     assert encounter.patient_id == "MRN-2"
     assert encounter.name == "Corrected"
     assert db_session.query(RemidioExam).filter_by(remidio_connection_id=connection.id).count() == 1
     assert db_session.query(PatientEncounters).filter_by(project_id=project.id).count() == 1
+    repeated = service._run_routing_profile_sync_payload({**request, "mode": "update_existing_metadata"})
+    assert repeated["groups"][0]["pull"]["metadata_record_ids_updated"] == []
 
 
 def test_routing_profile_worker_reauthorizes_actor_and_exact_lineage(

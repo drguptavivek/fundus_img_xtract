@@ -29,6 +29,8 @@ Supported modes are `update_existing_metadata`, `update_existing_files`, `update
 
 `GET /api/encounter-sets/projects/{project_id}/source-sync/progress?job_id=123&job_id=124` requires the same login and project scope. The browser polls this URL while a job is queued or active. Each entry in `data.jobs` includes its source, status, total and finished items, and failure count. Counts represent provider work items for the selected dates. Missing jobs return HTTP 404 and out-of-scope projects return HTTP 403.
 
+For metadata and full updates, `metadata_records_updated` is the number of distinct encounters whose metadata changed for that provider. An MRN and other metadata changes to one encounter count once. File-only jobs and older jobs without record-level counts return `null` for this field. The dialog shows **OK** when processing ends.
+
 ## Refresh one encounter
 
 `POST /api/encounter-sets/{uuid}/refresh-source` requires login, fetch permission on the encounter's project and lab scope, and CSRF. The per-user fetch throttle applies. Remidio retrieves the linked exam using the original date and site. IIT-K refreshes the linked source session. The response includes `data.images_added`, `data.mrn_updated`, and `data.metadata_updated`. The browser refreshes the selected encounter after a change. A Remidio date pull that omits the linked exam returns HTTP 409 with `source_refresh_failed`.

@@ -102,21 +102,33 @@ def job_progress(db, *, project_id: int, user: User, job_ids: list[int]) -> list
         Job.id.in_(job_ids), Job.project_id == project_id,
         Job.upload_type.in_([remidio.REMIDIO_API_PROJECT_SYNC_UPLOAD_TYPE, IITK_JOB_TYPE]),
     ).order_by(Job.id)).all()
-    return [{
-        "source": "IIT-K" if job.upload_type == IITK_JOB_TYPE else "Remidio",
-        "status": job.status,
-        "total": len(job.items),
-        "finished": sum(item.state in {"completed", "failed", "cancelled"} for item in job.items),
-        "failed": sum(
-            item.state == "failed" or (
-                item.state == "completed" and (
-                    remidio._sync_result_has_errors(remidio._job_item_result(item))
-                    or bool(remidio._job_item_result(item).get("failed"))
-                )
-            ) for item in job.items
-        ),
-        "error": job.error if job.status in {"failed", "partial_error"} else None,
-    } for job in jobs]
+    progress = []
+    for job in jobs:
+        results = [(item, remidio._job_item_result(item)) for item in job.items]
+        metadata_id_lists = []
+        for _, result in results:
+            metadata_id_lists.append(result.get("metadata_record_ids_updated"))
+            metadata_id_lists.extend(
+                (group.get("pull") or {}).get("metadata_record_ids_updated") for group in result.get("groups", [])
+            )
+        recorded_lists = [ids for ids in metadata_id_lists if ids is not None]
+        progress.append({
+            "source": "IIT-K" if job.upload_type == IITK_JOB_TYPE else "Remidio",
+            "status": job.status,
+            "total": len(job.items),
+            "finished": sum(item.state in {"completed", "failed", "cancelled"} for item in job.items),
+            "failed": sum(
+                item.state == "failed" or (
+                    item.state == "completed" and (
+                        remidio._sync_result_has_errors(result) or bool(result.get("failed"))
+                    )
+                ) for item, result in results
+            ),
+            "metadata_records_updated": len({record_id for ids in recorded_lists for record_id in ids})
+            if recorded_lists else None,
+            "error": job.error if job.status in {"failed", "partial_error"} else None,
+        })
+    return progress
 
 
 def run_iitk_job(job_id: int, *, user_id: int | None = None) -> dict:

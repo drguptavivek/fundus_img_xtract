@@ -2154,11 +2154,13 @@ def _update_existing_route_encounters(
         site_custom_identifier=site, include_file_paths=update_files,
     ))
     payloads = extract_exam_payloads(data, site_custom_identifier=site, pull_source="getExamsByDate")
-    summary, routes_by_exam = reconcile_existing_exams(
+    summary, routes_by_exam, metadata_record_ids = reconcile_existing_exams(
         db, connection_id=connection_id, binding_ids=route_ids, payloads=payloads,
         actor_user_id=actor_user_id, dry_run=dry_run, update_metadata=update_metadata, update_files=update_files,
     )
     pull = {"summary": summary, "dry_run": dry_run}
+    if update_metadata and not dry_run:
+        pull["metadata_record_ids_updated"] = sorted(metadata_record_ids)
     if dry_run or not update_files:
         return pull, None
 

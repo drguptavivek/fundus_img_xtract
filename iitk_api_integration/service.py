@@ -295,6 +295,7 @@ def sync_date_range(
 
     result = {"sessions_seen": 0, "linked_sessions_matched": 0, "encounters_created": 0, "encounters_updated": 0,
               "images_created": 0, "images_updated": 0, "images_unchanged": 0, "images_failed": 0, "failed": 0}
+    metadata_record_ids: set[int] = set()
     try:
         client = IITKClient(runtime.token, base_url=runtime.base_url)
         sessions = _collect_sessions(
@@ -322,6 +323,8 @@ def sync_date_range(
                     )
                     for key in ("encounters_created", "encounters_updated", "images_created", "images_updated", "images_unchanged", "images_failed"):
                         result[key] += counts[key]
+                    if counts.get("metadata_record_id_updated") is not None:
+                        metadata_record_ids.add(counts["metadata_record_id_updated"])
                     result["failed"] += bool(counts["images_failed"])
                 except Exception as exc:  # noqa: BLE001
                     result["failed"] += 1
@@ -329,6 +332,8 @@ def sync_date_range(
                     LOGGER.warning("IITK date sync failed config_id=%s session_ref=%s error=%s",
                                    config_id, _opaque(session.session_id), sanitize_log_value(exc))
             _finish_sync(config_id, result=result, advance_cursor=False)
+        if update_metadata and not dry_run:
+            result["metadata_record_ids_updated"] = sorted(metadata_record_ids)
         return result
     except Exception as exc:
         if not dry_run:
@@ -663,6 +668,8 @@ def _persist_session(
             db.add(link)
             counts["encounters_created"] = 1
         elif update_metadata:
+            previous_columns = (encounter.name, encounter.patient_id, encounter.capture_date, encounter.capture_date_dt, encounter.lab_unit_id)
+            previous_metadata = encounter.metadata_json or {}
             mrn = (source.mrn or "").strip()
             if mrn:
                 patient = (encounter.metadata_json or {}).get("patient")
@@ -687,6 +694,9 @@ def _persist_session(
                 encounter.lab_unit_id = destination.lab_unit_id
             encounter.metadata_json = metadata
             counts["encounters_updated"] = 1
+            current_columns = (encounter.name, encounter.patient_id, encounter.capture_date, encounter.capture_date_dt, encounter.lab_unit_id)
+            if current_columns != previous_columns or _sync_metadata_snapshot(metadata) != _sync_metadata_snapshot(previous_metadata):
+                counts["metadata_record_id_updated"] = encounter.id
         if inventory is None:
             link.source_metadata_json = {**(link.source_metadata_json or {}), **_source_audit_metadata(source, None)}
             link.source_status = source.status
@@ -800,6 +810,13 @@ def _normalize_iitk_local_filename(image: EncounterSetImage, position: str) -> N
         elif new_thumbnail_path.exists():
             image.thumbnail_filename = new_thumbnail
     image.original_filename = target_name
+
+
+def _sync_metadata_snapshot(metadata: dict) -> dict:
+    upload = metadata.get("upload")
+    if not isinstance(upload, dict):
+        return metadata
+    return {**metadata, "upload": {key: value for key, value in upload.items() if key != "last_synced_at"}}
 
 
 def _source_audit_metadata(source: IITKSessionDTO, inventory: IITKImageInventory | None) -> dict[str, Any]:

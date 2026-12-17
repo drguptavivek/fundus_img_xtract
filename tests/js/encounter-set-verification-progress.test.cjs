@@ -64,10 +64,16 @@ function functionSource(start, end) {
   const providerDetails = new Element('div');
   const progressStatus = new Element('div');
   const submit = new Element('button');
+  const dismiss = new Element('button');
+  dismiss.textContent = 'Close';
+  const hiddenClasses = new Set();
+  submit.classList = {add: value => hiddenClasses.add(value)};
   const form = new Element('form');
+  form.elements = {mode: {value: 'update_existing_metadata'}};
   const progressElements = {
     '[data-source-sync-progress]': progress,
     '[data-fetch-missing-remidio-modal-status]': progressStatus,
+    '[data-source-sync-dismiss]': dismiss,
     'button[type="submit"]': submit,
   };
   providerDetails.replaceChildren = (...children) => { providerDetails.children = children; };
@@ -78,19 +84,24 @@ function functionSource(start, end) {
   bar.classList = {toggle() {}};
   form.dataset.progressUrl = '/source-progress';
   let sourceJobs = [
-    {source: 'Remidio', status: 'completed', finished: 2, total: 2, failed: 0},
-    {source: 'IIT-K', status: 'processing', finished: 1, total: 2, failed: 0},
+    {source: 'Remidio', status: 'completed', finished: 2, total: 2, failed: 0, metadata_records_updated: 1},
+    {source: 'IIT-K', status: 'processing', finished: 1, total: 2, failed: 0, metadata_records_updated: 0},
   ];
   context.fetch = async () => ({ok: true, json: async () => ({success: true, data: {jobs: sourceJobs}})});
   vm.runInContext(functionSource('  async function pollSourceSync(', "  document.addEventListener('submit', async function (event) {\n    const form = event.target.closest('[data-fetch-missing-remidio-form]');"), context);
   await context.pollSourceSync(form, '/source-progress');
   assert.equal(bar.style.width, '75%');
+  assert.equal(dismiss.textContent, 'Close');
   assert.match(providerDetails.children[1].textContent, /IIT-K.*1\/2/);
   assert.equal(scheduled, 2);
-  sourceJobs = [sourceJobs[0], {...sourceJobs[1], status: 'completed', finished: 2}];
+  sourceJobs = [sourceJobs[0], {...sourceJobs[1], status: 'completed', finished: 2, metadata_records_updated: 4}];
   await context.pollSourceSync(form, '/source-progress');
   assert.equal(bar.style.width, '100%');
   assert.match(progressStatus.textContent, /Sync complete/);
+  assert.equal(dismiss.textContent, 'OK');
+  assert.ok(hiddenClasses.has('d-none'));
+  assert.match(providerDetails.children[0].textContent, /1 record updated/);
+  assert.match(providerDetails.children[1].textContent, /4 records updated/);
   assert.equal(form.dataset.progressUrl, undefined);
   assert.equal(scheduled, 2);
   console.log('Source sync progress DOM checks passed');

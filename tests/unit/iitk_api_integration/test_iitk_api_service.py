@@ -112,7 +112,10 @@ def test_partial_session_is_created_then_updated_in_place(db_session, core_test_
 
     _persist_session(runtime, corrected, second_inventory, {}, update_metadata=False, existing_only=True)
     assert encounter.patient_id == "MRN-1"
-    _persist_session(runtime, corrected, None, {}, existing_only=True)
+    changed = _persist_session(runtime, corrected, None, {}, existing_only=True)
+    repeated = _persist_session(runtime, corrected, None, {}, existing_only=True)
+    assert changed["metadata_record_id_updated"] == encounter.id
+    assert "metadata_record_id_updated" not in repeated
     assert encounter.patient_id == "MRN-2"
     assert encounter.metadata_json["patient"]["hospital_UHID"] == "MRN-2"
     assert encounter.encounter_verified_status == "verified"
@@ -164,7 +167,10 @@ def test_browser_source_sync_reports_iitk_metadata_progress(db_session, core_tes
 
     assert source_sync.run_iitk_job(result["job_ids"]["iitk"], user_id=admin_user.id)["status"] == "completed"
     progress = client.get(result["progress_url"]).get_json()["data"]["jobs"]
-    assert progress == [{"source": "IIT-K", "status": "completed", "finished": 1, "total": 1, "failed": 0, "error": None}]
+    assert progress == [{
+        "source": "IIT-K", "status": "completed", "finished": 1, "total": 1,
+        "failed": 0, "metadata_records_updated": 1, "error": None,
+    }]
     db_session.refresh(original)
     assert original.patient_id == "MRN-2"
     assert db_session.query(PatientEncounters).filter_by(project_id=runtime.project_id).count() == 1

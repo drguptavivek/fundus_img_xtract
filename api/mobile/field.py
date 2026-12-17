@@ -269,9 +269,12 @@ def _serve_encounter_image(encounter_uuid: str, image_uuid: str, *, thumbnail: b
         except (MediaResolutionError, MediaAccessDenied):
             return jsonify({"error": "not_found", "message": "Image not found."}), 404
 
+    from object_storage.delivery import should_force_local_delivery
+
+    force_local = should_force_local_delivery(mobile_opt_in=True)
     if thumbnail:
-        return encounterSetImageThumbnailByUUID(image_uuid, preauthorized=authorized)
-    return encounterSetImageByUUID(image_uuid, preauthorized=authorized)
+        return encounterSetImageThumbnailByUUID(image_uuid, preauthorized=authorized, force_local=force_local)
+    return encounterSetImageByUUID(image_uuid, preauthorized=authorized, force_local=force_local)
 
 
 @mobile_api_bp.route("/field/encounters/<encounter_uuid>/report", methods=["GET"])
@@ -303,6 +306,19 @@ def field_encounter_report(encounter_uuid: str):
                 break
         if attachment is None:
             return jsonify({"error": "not_found", "message": "No report is available."}), 404
+
+        from object_storage.delivery import try_presigned_redirect
+
+        cloud_resp = try_presigned_redirect(
+            db,
+            attachment,
+            variant="original",
+            mobile_opt_in=True,
+            content_type=attachment.mime_type or "application/pdf",
+            inline_filename=attachment.original_filename or "report.pdf",
+        )
+        if cloud_resp is not None:
+            return cloud_resp
 
         path = _attachment_path(attachment)
         if path is None or not path.exists():

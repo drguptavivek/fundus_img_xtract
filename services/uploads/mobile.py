@@ -415,6 +415,17 @@ def get_mobile_direct_upload_thumbnail(*, db, user_id: int, upload_token: str, i
             status_code=404,
         ) from None
 
+    from object_storage.delivery import try_presigned_redirect
+
+    cloud_resp = try_presigned_redirect(
+        db,
+        image,
+        variant="thumbnail",
+        mobile_opt_in=True,
+    )
+    if cloud_resp is not None:
+        return cloud_resp
+
     try:
         thumbnail_dir, thumbnail_filename = get_direct_thumbnail_serving_path(image.folder_rel, image.filename, "orig")
         thumbnail_path = thumbnail_dir / thumbnail_filename

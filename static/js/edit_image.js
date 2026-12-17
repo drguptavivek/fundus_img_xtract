@@ -79,7 +79,13 @@ document.addEventListener('DOMContentLoaded', function() {
         saveState();
         brushColor = brushColorPicker.value; // Initialize brush color from the picker
     };
-    img.src = canvas.dataset.imageUrl;
+    // Load editor pixels from authorized same-origin local copy (?source=local) so
+    // canvas.toDataURL() never fails on bucket CORS; keep crossOrigin as defense-in-depth.
+    img.crossOrigin = 'anonymous';
+    const rawEditorUrl = canvas.dataset.imageUrl || '';
+    img.src = rawEditorUrl
+        ? (rawEditorUrl.includes('?') ? `${rawEditorUrl}&source=local` : `${rawEditorUrl}?source=local`)
+        : '';
 
     // --- TOOL SELECTION ---
     const editingLocked = canvas.dataset.editingLocked === 'true';

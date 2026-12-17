@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import logging
 
-from flask import abort, redirect
+from flask import abort
 
 from media.authorization import AuthorizedMediaSource, MediaSourceType
 from models import DirectImageUpload, EncounterFile, EncounterFilePDF, EncounterSetImage
-from object_storage.client import generate_presigned_url
-from object_storage.resolver import effective_object, resolve_read_config
-from utils.log_sanitize import sanitize_log_value
+from object_storage.delivery import try_presigned_redirect
 from utils.utilsImgServe import (
     directImgEdByUUID,
     directImgFinalByUUID,
@@ -62,33 +60,16 @@ def deliver_media(
         abort(404)
 
     if not force_local:
-        eff = effective_object(row, variant=variant, exact_original=exact_original)
-        if eff.can_use_cloud:
-            s3_config = resolve_read_config(db, eff.s3_config_id)
-            if s3_config is not None:
-                try:
-                    ttl = 120 if variant in ("thumbnail", "edited_thumbnail") else 600
-                    extra_kwargs = {}
-                    if resource.source_type == MediaSourceType.ENCOUNTER_FILE_PDF:
-                        extra_kwargs["response_content_type"] = "application/pdf"
-                        extra_kwargs["response_content_disposition"] = 'inline; filename="report.pdf"'
-                    url = generate_presigned_url(
-                        s3_config,
-                        object_key=eff.object_key,
-                        expires_in=ttl,
-                        **extra_kwargs,
-                    )
-                    resp = redirect(url, code=307)
-                    # Always revalidate authorization at Flask on every view while letting
-                    # the browser cache the immutable cloud object for the bucketed URL.
-                    resp.headers["Cache-Control"] = "private, no-cache"
-                    return resp
-                except Exception as exc:  # noqa: BLE001 - local fallback is intentional
-                    logger.warning(
-                        "Object storage media redirect failed uuid=%s error=%s",
-                        sanitize_log_value(resource.uuid),
-                        sanitize_log_value(exc),
-                    )
+        cloud_resp = try_presigned_redirect(
+            db,
+            row,
+            variant=variant,
+            exact_original=exact_original,
+            content_type="application/pdf" if resource.source_type == MediaSourceType.ENCOUNTER_FILE_PDF else None,
+            inline_filename="report.pdf" if resource.source_type == MediaSourceType.ENCOUNTER_FILE_PDF else None,
+        )
+        if cloud_resp is not None:
+            return cloud_resp
 
     uuid_str = resource.uuid
     if resource.source_type == MediaSourceType.DIRECT_IMAGE_UPLOAD:

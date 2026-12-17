@@ -93,6 +93,17 @@ def encounter_set_attachment(uuid: str):
             )
         ):
             abort(404)
+        from object_storage.delivery import try_presigned_redirect
+
+        cloud_resp = try_presigned_redirect(
+            db,
+            attachment,
+            variant="original",
+            content_type=attachment.mime_type or "application/pdf",
+            inline_filename=attachment.original_filename or "attachment.pdf",
+        )
+        if cloud_resp is not None:
+            return cloud_resp
         path = (BASE_DIR / Path(attachment.folder_rel) / attachment.stored_filename).resolve()
         if not path.exists() or not path.is_file():
             abort(404)

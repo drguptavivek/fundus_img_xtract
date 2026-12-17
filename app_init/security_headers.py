@@ -57,15 +57,27 @@ def register_csp(app: Flask) -> None:
             str(os.getenv("DEBUG", "false")).lower() in ("1", "true", "yes")
         )
 
+        storage_origins = ""
+        try:
+            from db_transaction_manager import get_db_session
+            from object_storage.resolver import get_readable_storage_origins
+
+            with get_db_session() as db:
+                origins = get_readable_storage_origins(db)
+            if origins:
+                storage_origins = " " + " ".join(origins)
+        except Exception:
+            storage_origins = ""
+
         csp_directives = [
             "default-src 'self'",
             "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://www.gstatic.com",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
             "img-src 'self' data: blob: https:",
             "font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:",
-            "connect-src 'self' blob: https://eye.epidemiology.tech https://eyeimg.aiims.edu.in https://eyeimg.aiims.edu https://cdn.jsdelivr.net https://www.gstatic.com https://fonts.gstatic.com",
+            f"connect-src 'self' blob: https://eye.epidemiology.tech https://eyeimg.aiims.edu.in https://eyeimg.aiims.edu https://cdn.jsdelivr.net https://www.gstatic.com https://fonts.gstatic.com{storage_origins}",
             "media-src 'self' data: blob:",
-            "frame-src 'self'",
+            f"frame-src 'self'{storage_origins}",
             "object-src 'none'",
             "base-uri 'self'",
             "form-action 'self'",

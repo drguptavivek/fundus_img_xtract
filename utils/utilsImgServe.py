@@ -15,6 +15,7 @@ from utils.fileUtils import (
     get_encounter_thumbnail_serving_path, get_direct_thumbnail_serving_path
 )
 from utils.image_processing import generate_thumbnail, get_thumbnail_filename
+from object_storage.delivery import try_presigned_redirect
 from utils.log_sanitize import sanitize_log_value
 from utils.media_cache import bump_media_cache_version
 from db_transaction_manager import transaction_scope
@@ -236,7 +237,10 @@ def encounterImageByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | No
             abort(404)
             
         encounter_file, patient_encounter, zip_file = result
-        
+
+        cloud_resp = try_presigned_redirect(db, encounter_file, variant="original")
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_encounter_image(encounter_file, zip_file, uuid)
 
 def encounterDrReportByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None = None):
@@ -270,6 +274,15 @@ def encounterDrReportByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource |
             )
             abort(404)
         dr_report, patient_encounter, zip_file = result
+        cloud_resp = try_presigned_redirect(
+            db,
+            dr_report,
+            variant="original",
+            content_type="application/pdf",
+            inline_filename=f"{uuid}.pdf",
+        )
+        if cloud_resp is not None:
+            return cloud_resp
         upload_date_str = zip_file.upload_date.strftime("%Y_%m_%d") if zip_file.upload_date else ""
         pdf_path_str = str(DR_PDF_DIR / upload_date_str / dr_report.report_file_name)
         if not os.path.exists(pdf_path_str):
@@ -344,6 +357,15 @@ def encounterGlaucomaReportByUUID(uuid: str, *, preauthorized: AuthorizedMediaSo
             )
             abort(404)
         glaucoma_report, patient_encounter, zip_file = result
+        cloud_resp = try_presigned_redirect(
+            db,
+            glaucoma_report,
+            variant="original",
+            content_type="application/pdf",
+            inline_filename=f"{uuid}.pdf",
+        )
+        if cloud_resp is not None:
+            return cloud_resp
         upload_date_str = zip_file.upload_date.strftime("%Y_%m_%d") if zip_file.upload_date else ""
         pdf_path_str = str(GLAUCOMA_PDF_DIR / upload_date_str / glaucoma_report.report_file_name)
         if not os.path.exists(pdf_path_str):
@@ -415,6 +437,15 @@ def encounterPDFByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None
             abort(404)
         
         pdf_file, patient_encounter, zip_file = result
+        cloud_resp = try_presigned_redirect(
+            db,
+            pdf_file,
+            variant="original",
+            content_type="application/pdf",
+            inline_filename=f"{uuid}.pdf",
+        )
+        if cloud_resp is not None:
+            return cloud_resp
         upload_date_str = zip_file.upload_date.strftime("%Y_%m_%d") if zip_file.upload_date else ""
         pdf_path_str = str(PDF_DIR / upload_date_str / pdf_file.filename)
         
@@ -438,6 +469,9 @@ def directImgOrigByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | Non
         
         if not direct_image or not direct_image.filename:
             abort(404)
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="original", exact_original=True)
+        if cloud_resp is not None:
+            return cloud_resp
         response = _serve_direct_image(direct_image, uuid, "orig")
         if response:
             return response
@@ -459,6 +493,9 @@ def directImgEdByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None 
         if not direct_image or not direct_image.edited_filename:
             flash(f"Error: No Edited Image for UUID: {uuid}", "danger")
             abort(404)
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="edited")
+        if cloud_resp is not None:
+            return cloud_resp
         response = _serve_direct_image(direct_image, uuid, "edited")
         if response:
             return response
@@ -480,6 +517,9 @@ def directImgFinalByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | No
         if not direct_image or (not direct_image.filename and not direct_image.edited_filename):
             flash(f"Error: Image not found with UUID: {uuid}", "danger")
             abort(404)
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="original")
+        if cloud_resp is not None:
+            return cloud_resp
         response = _serve_direct_image(direct_image, uuid, "final")
         if response:
             return response
@@ -523,9 +563,15 @@ def imgForGradingByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | Non
             encounter_file, patient_encounter, zip_file = encounter_result
             if not encounter_file or not encounter_file.filename:
                 abort(404)
+            cloud_resp = try_presigned_redirect(db, encounter_file, variant="original")
+            if cloud_resp is not None:
+                return cloud_resp
             return _serve_encounter_image(encounter_file, zip_file, uuid)
 
         if direct_image:
+            cloud_resp = try_presigned_redirect(db, direct_image, variant="original")
+            if cloud_resp is not None:
+                return cloud_resp
             response = _serve_direct_image(direct_image, uuid, "final")
             if response:
                 return response
@@ -533,6 +579,9 @@ def imgForGradingByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | Non
             abort(404)
 
         if encounter_set_image:
+            cloud_resp = try_presigned_redirect(db, encounter_set_image, variant="original")
+            if cloud_resp is not None:
+                return cloud_resp
             return _serve_encounter_set_final_image(encounter_set_image, uuid)
 
         flash(f"Error: Image not found with UUID: {uuid}", "danger")
@@ -562,6 +611,9 @@ def encounterImageThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSo
             abort(404)
 
         encounter_file, patient_encounter, zip_file = result
+        cloud_resp = try_presigned_redirect(db, encounter_file, variant="thumbnail")
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_encounter_thumbnail(encounter_file, zip_file, uuid)
 
 
@@ -580,6 +632,10 @@ def directImgOrigThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSou
         
         if not direct_image or not direct_image.filename:
             abort(404)
+
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="thumbnail", exact_original=True)
+        if cloud_resp is not None:
+            return cloud_resp
 
         # 1. Try to serve existing thumbnail
         try:
@@ -647,6 +703,10 @@ def directImgEdThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSourc
         
         if not direct_image or not direct_image.edited_filename:
             abort(404)
+
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="edited_thumbnail")
+        if cloud_resp is not None:
+            return cloud_resp
 
         # 1. Try to serve existing thumbnail
         try:
@@ -814,6 +874,9 @@ def directImgFinalThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSo
         query = db.query(DirectImageUpload).filter(DirectImageUpload.uuid == uuid)
         direct_image = query.first()
 
+        cloud_resp = try_presigned_redirect(db, direct_image, variant="thumbnail")
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_direct_final_thumbnail(db, direct_image, uuid)
 
 
@@ -850,12 +913,21 @@ def universalImageThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSo
             encounter_file, patient_encounter, zip_file = encounter_result
             if not encounter_file or not encounter_file.filename:
                 abort(404)
+            cloud_resp = try_presigned_redirect(db, encounter_file, variant="thumbnail")
+            if cloud_resp is not None:
+                return cloud_resp
             return _serve_encounter_thumbnail(encounter_file, zip_file, uuid)
 
         if direct_image:
+            cloud_resp = try_presigned_redirect(db, direct_image, variant="thumbnail")
+            if cloud_resp is not None:
+                return cloud_resp
             return _serve_direct_final_thumbnail(db, direct_image, uuid)
 
         if encounter_set_image:
+            cloud_resp = try_presigned_redirect(db, encounter_set_image, variant="thumbnail")
+            if cloud_resp is not None:
+                return cloud_resp
             return _serve_encounter_set_thumbnail(db, encounter_set_image, uuid)
 
         abort(404)
@@ -932,7 +1004,12 @@ def _serve_encounter_set_thumbnail(db, img: EncounterSetImage, uuid: str):
     )
     abort(404)
 
-def encounterSetImageByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None = None):
+def encounterSetImageByUUID(
+    uuid: str,
+    *,
+    preauthorized: AuthorizedMediaSource | None = None,
+    force_local: bool | None = None,
+):
     if preauthorized is None and (not current_user or not current_user.is_authenticated):
         abort(401)
     with transaction_scope() as db:
@@ -944,9 +1021,17 @@ def encounterSetImageByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource |
         img = query.first()
         if not img:
             abort(404)
+        cloud_resp = try_presigned_redirect(db, img, variant="original", force_local=force_local)
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_encounter_set_final_image(img, uuid)
 
-def encounterSetImageOriginalByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None = None):
+def encounterSetImageOriginalByUUID(
+    uuid: str,
+    *,
+    preauthorized: AuthorizedMediaSource | None = None,
+    force_local: bool | None = None,
+):
     """Serve the unedited EncounterSet capture (never the edited variant)."""
     if preauthorized is None and (not current_user or not current_user.is_authenticated):
         abort(401)
@@ -958,9 +1043,19 @@ def encounterSetImageOriginalByUUID(uuid: str, *, preauthorized: AuthorizedMedia
         img = db.query(EncounterSetImage).join(PatientEncounters).filter(EncounterSetImage.uuid == uuid).first()
         if not img:
             abort(404)
+        cloud_resp = try_presigned_redirect(
+            db, img, variant="original", exact_original=True, force_local=force_local
+        )
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_encounter_set_image(img, uuid)
 
-def encounterSetImageThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None = None):
+def encounterSetImageThumbnailByUUID(
+    uuid: str,
+    *,
+    preauthorized: AuthorizedMediaSource | None = None,
+    force_local: bool | None = None,
+):
     if preauthorized is None and (not current_user or not current_user.is_authenticated):
         abort(401)
     with transaction_scope() as db:
@@ -972,11 +1067,18 @@ def encounterSetImageThumbnailByUUID(uuid: str, *, preauthorized: AuthorizedMedi
         img = query.first()
         if not img:
             abort(404)
-        
+        cloud_resp = try_presigned_redirect(db, img, variant="thumbnail", force_local=force_local)
+        if cloud_resp is not None:
+            return cloud_resp
         return _serve_encounter_set_thumbnail(db, img, uuid)
 
 
-def encounterSetImageEditedByUUID(uuid: str, *, preauthorized: AuthorizedMediaSource | None = None):
+def encounterSetImageEditedByUUID(
+    uuid: str,
+    *,
+    preauthorized: AuthorizedMediaSource | None = None,
+    force_local: bool | None = None,
+):
     """Serve edited encounter set image by UUID (if exists, else 404)."""
     if preauthorized is None and (not current_user or not current_user.is_authenticated):
         abort(401)
@@ -991,6 +1093,9 @@ def encounterSetImageEditedByUUID(uuid: str, *, preauthorized: AuthorizedMediaSo
             abort(404)
         if not img.edited_filename:
             abort(404, description="No edited version exists")
+        cloud_resp = try_presigned_redirect(db, img, variant="edited", force_local=force_local)
+        if cloud_resp is not None:
+            return cloud_resp
 
         # Serve the edited version
         image_path_str = str(BASE_DIR / img.folder_rel / img.edited_filename)

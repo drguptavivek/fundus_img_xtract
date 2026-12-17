@@ -18,6 +18,7 @@ from services.encounter_referral_suggestion import attachment_needs_referral_rec
 
 from auth.utils import utcnow
 from data_authorization.service import project_role_grant_exists_clause
+from encounter_sets.source_sync_actions import EXISTING_ACTIONS, UPDATE_FILES, UPDATE_METADATA
 from db_transaction_manager import get_db_session
 from models import (
     AIModel,
@@ -62,7 +63,7 @@ from .models import (
     RemidioApiRoutingProfile,
     RemidioApiSourceRule,
 )
-from .persistence import upsert_exam_payloads, upsert_sites
+from .persistence import reconcile_existing_exams, refresh_linked_tabular_data, upsert_exam_payloads, upsert_sites
 from .routing import active_remidio_api_bindings
 from .schemas import RemidioExamPayload, RemidioSecrets, UpsertSummary
 from .validation import (
@@ -1243,6 +1244,55 @@ def _site_custom_identifier_for(db: Session, connection_id: int, site_identifier
     return site.site_custom_identifier if site else None
 
 
+def refresh_linked_encounter(
+    db: Session, *, encounter: PatientEncounters, actor_user_id: int,
+) -> dict[str, Any] | None:
+    """Refresh the exact upstream exam for an already authorized encounter."""
+    link = db.execute(select(RemidioApiExamEncounter).where(
+        RemidioApiExamEncounter.patient_encounter_id == encounter.id,
+    )).scalar_one_or_none()
+    exam = link.remidio_exam if link else db.execute(select(RemidioExam).where(
+        RemidioExam.patient_encounter_id == encounter.id,
+    )).scalar_one_or_none()
+    if exam is None:
+        return None
+
+    site = exam.site_custom_identifier or (exam.site.site_custom_identifier if exam.site else None)
+    if not site and link:
+        site = link.binding.source_rule.site_custom_identifier
+    if not site or exam.exam_date is None:
+        raise RemidioConfigError("The linked Remidio exam has no site or exam date.")
+
+    client = RemidioClient(_secrets(_get_connection(db, exam.remidio_connection_id)))
+    exam_day = exam.exam_date.date()
+    data = require_list_data(client.get_exams_by_date(
+        start_date=normalize_date(exam_day.isoformat()),
+        end_date=normalize_date((exam_day + timedelta(days=1)).isoformat()),
+        site_custom_identifier=site,
+        include_file_paths=True,
+    ))
+    payloads = [
+        payload for payload in extract_exam_payloads(data, site_custom_identifier=site, pull_source="getExamsByDate")
+        if payload.remidio_exam_id == exam.remidio_exam_id
+    ]
+    if not payloads:
+        raise RemidioConfigError("Remidio did not return the linked exam for its original date.")
+
+    summary = upsert_exam_payloads(
+        db, connection_id=exam.remidio_connection_id, payloads=payloads,
+        encounter_id=encounter.id, actor_user_id=actor_user_id,
+    )
+    refresh_linked_tabular_data(db, payloads[-1], {encounter.id})
+    result = {"pull": summary.as_dict()}
+    if link:
+        ingested = ingest_staged_files(
+            db, connection_id=exam.remidio_connection_id, client=client,
+            payload={"remidio_exam_row_ids": [exam.id], "remidio_api_binding_ids": [link.remidio_api_binding_id]},
+        )
+        result["ingest"] = _refetch_ingest_summary(ingested["summary"])
+    return result
+
+
 def refetch_patient_for_project(
     db: Session,
     *,
@@ -1960,6 +2010,7 @@ def _run_routing_profile_sync_payload(
     payload: dict[str, Any],
     *,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    actor_user_id: int | None = None,
 ) -> dict[str, Any]:
     routing_profile_id = _required_int(payload, "routing_profile_id")
     start_date = _required_string(payload, "start_date")
@@ -1967,6 +2018,8 @@ def _run_routing_profile_sync_payload(
     limit = min(max(_optional_int(payload.get("limit")) or 20, 1), 200)
     requested_route_ids = _required_sync_route_ids(payload)
     dry_run = _optional_bool(payload.get("dry_run"), default=False)
+    mode = payload.get("mode")
+    existing_only = mode in EXISTING_ACTIONS
 
     summaries: list[dict[str, Any]] = []
     with get_db_session() as db:
@@ -1987,6 +2040,7 @@ def _run_routing_profile_sync_payload(
             grouped.setdefault(key, []).append(route)
 
         for (connection_id, site_custom_identifier), group_routes in grouped.items():
+            route_ids = [route.id for route in group_routes]
             LOGGER.info(
                 "Remidio API route pull start routing_profile_id=%s connection_id=%s site=%s start_date=%s end_date=%s route_ids=%s",
                 sanitize_log_value(routing_profile_id),
@@ -1997,18 +2051,22 @@ def _run_routing_profile_sync_payload(
                 sanitize_log_value([route.id for route in group_routes], max_len=500),
             )
             try:
-                pull_result = pull_exams_by_date(
-                    db,
-                    connection_id,
-                    {
-                        "start_date": start_date,
-                        "end_date": end_date,
-                        "site_custom_identifier": site_custom_identifier,
-                        "dry_run": dry_run,
-                    },
-                )
                 ingest_result = None
-                if not dry_run:
+                pull_request = {
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "site_custom_identifier": site_custom_identifier,
+                    "dry_run": dry_run,
+                }
+                if existing_only:
+                    pull_result, ingest_result = _update_existing_route_encounters(
+                        db, connection_id=connection_id, route_ids=route_ids, actor_user_id=actor_user_id,
+                        start_date=start_date, end_date=end_date, site=site_custom_identifier, dry_run=dry_run,
+                        mode=mode, progress_callback=progress_callback,
+                    )
+                else:
+                    pull_result = pull_exams_by_date(db, connection_id, pull_request)
+                if not dry_run and not existing_only:
                     ingest_result = ingest_connection_files(
                         db,
                         connection_id,
@@ -2020,7 +2078,7 @@ def _run_routing_profile_sync_payload(
                             "pending_only": True,
                             "include_images": True,
                             "include_reports": True,
-                            "remidio_api_binding_ids": [route.id for route in group_routes],
+                            "remidio_api_binding_ids": route_ids,
                         },
                         progress_callback=progress_callback,
                     )
@@ -2083,6 +2141,39 @@ def _run_routing_profile_sync_payload(
     }
 
 
+def _update_existing_route_encounters(
+    db: Session, *, connection_id: int, route_ids: list[int], actor_user_id: int | None,
+    start_date: str, end_date: str, site: str, dry_run: bool, mode: str,
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    update_metadata = mode != UPDATE_FILES
+    update_files = mode != UPDATE_METADATA
+    client = RemidioClient(_secrets(_get_connection(db, connection_id)))
+    data = require_list_data(client.get_exams_by_date(
+        start_date=normalize_date(start_date), end_date=normalize_date(end_date),
+        site_custom_identifier=site, include_file_paths=update_files,
+    ))
+    payloads = extract_exam_payloads(data, site_custom_identifier=site, pull_source="getExamsByDate")
+    summary, routes_by_exam = reconcile_existing_exams(
+        db, connection_id=connection_id, binding_ids=route_ids, payloads=payloads,
+        actor_user_id=actor_user_id, dry_run=dry_run, update_metadata=update_metadata, update_files=update_files,
+    )
+    pull = {"summary": summary, "dry_run": dry_run}
+    if dry_run or not update_files:
+        return pull, None
+
+    ingest = {"summary": {}, "exams": []}
+    for exam_id, binding_ids in routes_by_exam.items():
+        result = ingest_staged_files(
+            db, connection_id=connection_id, client=client, progress_callback=progress_callback,
+            payload={"remidio_exam_row_ids": [exam_id], "remidio_api_binding_ids": sorted(binding_ids)},
+        )
+        for key, value in result["summary"].items():
+            ingest["summary"][key] = ingest["summary"].get(key, 0) + value
+        ingest["exams"].extend(result["exams"])
+    return pull, ingest
+
+
 def _run_project_sync_item(job_id: int, item_id: int) -> dict[str, Any]:
     with get_db_session() as db:
         item = db.get(JobItem, item_id)
@@ -2128,7 +2219,9 @@ def _run_project_sync_item(job_id: int, item_id: int) -> dict[str, Any]:
         )
         progress = _ProjectSyncProgress(job_id=job_id, item_id=item_id, payload=payload)
         _update_project_sync_item_progress(job_id, item_id, payload, progress.snapshot("started"))
-        result = _run_routing_profile_sync_payload(payload, progress_callback=progress.update)
+        result = _run_routing_profile_sync_payload(
+            payload, progress_callback=progress.update, actor_user_id=job_user_id,
+        )
         item_status = "partial_error" if _sync_result_has_errors(result) else "completed"
         post_processing = _queue_remidio_api_post_processing(result, user_id=job_user_id)
         if post_processing:
@@ -2876,7 +2969,11 @@ def _project_sync_route_group_details(
                     "reports_seen": int(pull_summary.get("reports_seen") or 0),
                     "exams_created": int(pull_summary.get("exams_created") or 0),
                     "exams_updated": int(pull_summary.get("exams_updated") or 0),
+                    "linked_exams_matched": pull_summary.get("linked_exams_matched"),
+                    "mrns_changed": pull_summary.get("mrns_changed"),
+                    "metadata_updated": pull_summary.get("metadata_updated"),
                 },
+                "dry_run": bool((group.get("pull") or {}).get("dry_run")),
                 "ingest_summary": {
                     "encounters_created": int(ingest_summary.get("encounters_created") or 0),
                     "encounters_reused": int(ingest_summary.get("encounters_reused") or 0),

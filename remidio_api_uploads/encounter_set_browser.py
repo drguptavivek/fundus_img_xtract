@@ -9,6 +9,7 @@ from flask import abort, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 
 from db_transaction_manager import get_db_session
+from encounter_sets import source_sync
 from encounter_sets.models import EncounterSetAttachment
 from models import BASE_DIR, PatientEncounters
 from remidio_api_integration import service as remidio_service
@@ -136,6 +137,10 @@ def _browser_context(*, no_pii: bool = False) -> dict:
         context["can_fetch_missing_remidio"] = selected_project_id in {
             row["id"] for row in sync_context.get("projects", [])
         }
+        context["can_sync_encounter_sources"] = (
+            context["can_run_project_data_actions"] and source_sync.has_project_sources(db, selected_project_id)
+        )
+        selected_month = context.get("selected_month")
         if selected_month:
             month_start = datetime.strptime(selected_month, "%Y-%m").date().replace(day=1)
             month_end = month_start.replace(

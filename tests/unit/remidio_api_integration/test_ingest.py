@@ -9,15 +9,19 @@ from models import (
     EncounterSetAttachment,
     EncounterSetImage,
     EncounterSetType,
+    GradingTask,
     PatientEncounters,
     Project,
     RemidioConnection,
     RemidioExam,
     RemidioImage,
     RemidioReport,
+    SensitiveOperationAudit,
 )
 from remidio_api_integration.models import ProjectUploadProfileRemidioApiBinding, RemidioApiSourceRule
 from remidio_api_integration.ingest import ingest_staged_files
+from remidio_api_integration.persistence import upsert_exam_payloads
+from remidio_api_integration.validation import extract_exam_payloads
 from project_configuration.models import ProjectLabUnit
 from upload_profiles.models import (
     PatientEncounterTargetDisease,
@@ -257,3 +261,54 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
         .count()
         == 1
     )
+
+    # Exercise the routed association independently of the legacy direct link.
+    exam.patient_encounter_id = None
+    verified_at = datetime(2026, 4, 2, 9, tzinfo=timezone.utc)
+    encounter.encounter_verified_status = "verified"
+    encounter.encounter_verified_at = verified_at
+    task = GradingTask(
+        encounter_set_image_id=encounter_image.id,
+        disease_id=core_test_data["dr"].id,
+        lab_unit_id=encounter.lab_unit_id,
+        state="final",
+    )
+    unrelated = PatientEncounters(
+        name="Unrelated encounter", patient_id="mrn-1", capture_date=encounter.capture_date,
+    )
+    db_session.add_all([task, unrelated])
+    db_session.flush()
+
+    pull_data = {
+        "patientDetails": {"id": "patient-1", "mrn": "mrn-2"},
+        "examDetails": {"id": "exam-1", "deviceType": ["FOP"]},
+    }
+    payloads = extract_exam_payloads(
+        [pull_data], site_custom_identifier="rpc_test", pull_source="getExamsByDate",
+    )
+    summary = upsert_exam_payloads(db_session, connection_id=connection.id, payloads=payloads)
+    upsert_exam_payloads(db_session, connection_id=connection.id, payloads=payloads)
+    assert summary.exams_created == 0
+    assert exam.remidio_patient_mrn == "mrn-2"
+    assert encounter.patient_id == "mrn-2"
+    assert encounter.metadata_json["patient"]["hospital_UHID"] == "mrn-2"
+    assert encounter.metadata_json["remidio_api_binding_id"] == binding.id
+    assert unrelated.patient_id == "mrn-1"
+    assert encounter_image.patient_encounter_id == attachment.patient_encounter_id == encounter.id
+    db_session.refresh(task)
+    assert task.state == "final"
+    assert task.encounter_set_image_id == encounter_image.id
+    assert encounter.encounter_verified_status == "verified"
+    assert encounter.encounter_verified_at == verified_at
+    audit = db_session.query(SensitiveOperationAudit).filter_by(
+        operation_type="remidio_mrn_correction",
+    ).one()
+    assert audit.get_request_details() == {
+        "remidio_connection_id": connection.id,
+        "remidio_exam_row_id": exam.id,
+        "pull_source": "getExamsByDate",
+    }
+    assert audit.get_result_details() == {
+        "patient_encounter_id": encounter.id,
+        "changes": {"patient_id": True, "hospital_uhid": True},
+    }

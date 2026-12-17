@@ -58,4 +58,40 @@ function functionSource(start, end) {
   assert.equal(scheduled, 1);
   assert.match(status.children[0].textContent, /processing continues in the background/);
   console.log('Verification progress DOM checks passed');
+
+  const progress = new Element('div');
+  const bar = new Element('div');
+  const providerDetails = new Element('div');
+  const progressStatus = new Element('div');
+  const submit = new Element('button');
+  const form = new Element('form');
+  const progressElements = {
+    '[data-source-sync-progress]': progress,
+    '[data-fetch-missing-remidio-modal-status]': progressStatus,
+    'button[type="submit"]': submit,
+  };
+  providerDetails.replaceChildren = (...children) => { providerDetails.children = children; };
+  form.querySelector = selector => progressElements[selector];
+  progress.querySelector = selector => selector === '.progress-bar' ? bar : providerDetails;
+  bar.style = {};
+  bar.parentElement = {setAttribute() {}};
+  bar.classList = {toggle() {}};
+  form.dataset.progressUrl = '/source-progress';
+  let sourceJobs = [
+    {source: 'Remidio', status: 'completed', finished: 2, total: 2, failed: 0},
+    {source: 'IIT-K', status: 'processing', finished: 1, total: 2, failed: 0},
+  ];
+  context.fetch = async () => ({ok: true, json: async () => ({success: true, data: {jobs: sourceJobs}})});
+  vm.runInContext(functionSource('  async function pollSourceSync(', "  document.addEventListener('submit', async function (event) {\n    const form = event.target.closest('[data-fetch-missing-remidio-form]');"), context);
+  await context.pollSourceSync(form, '/source-progress');
+  assert.equal(bar.style.width, '75%');
+  assert.match(providerDetails.children[1].textContent, /IIT-K.*1\/2/);
+  assert.equal(scheduled, 2);
+  sourceJobs = [sourceJobs[0], {...sourceJobs[1], status: 'completed', finished: 2}];
+  await context.pollSourceSync(form, '/source-progress');
+  assert.equal(bar.style.width, '100%');
+  assert.match(progressStatus.textContent, /Sync complete/);
+  assert.equal(form.dataset.progressUrl, undefined);
+  assert.equal(scheduled, 2);
+  console.log('Source sync progress DOM checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

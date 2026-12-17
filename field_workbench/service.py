@@ -558,6 +558,9 @@ def refresh_encounter_from_source(db, *, user, encounter_uuid: str, remote_addr:
 
     source = _source_of(encounter)
     before = len(encounter.encounter_set_images or [])
+    reports_before = len(encounter.encounter_set_attachments or [])
+    previous_mrn = encounter.patient_id
+    previous_metadata = encounter.metadata_json
 
     if source == SOURCE_IITK:
         from .sources import iitk as iitk_adapter
@@ -566,21 +569,23 @@ def refresh_encounter_from_source(db, *, user, encounter_uuid: str, remote_addr:
     else:
         from .sources import remidio as remidio_adapter
 
-        if not encounter.patient_id:
-            raise FieldConflict("This encounter has no patient identifier.", code="no_patient_id")
-        outcome = remidio_adapter.refetch_patient(
-            db, project_id=encounter.project_id, user=user, scope=scope, mrn=encounter.patient_id,
-        )
+        outcome = remidio_adapter.refresh_encounter(db, encounter=encounter, user=user, scope=scope)
 
     db.refresh(encounter)
     after = len(encounter.encounter_set_images or [])
+    reports_added = max(0, len(encounter.encounter_set_attachments or []) - reports_before)
+    mrn_updated = encounter.patient_id != previous_mrn
+    metadata_updated = encounter.metadata_json != previous_metadata
 
     field_audit.record(
         db,
         user_id=user.id,
         operation_type=field_audit.OPERATION_ENCOUNTER_REFRESH,
         request_details={"encounter_uuid": encounter.uuid, "source": source},
-        result_details={"images_before": before, "images_after": after},
+        result_details={
+            "images_before": before, "images_after": after, "mrn_updated": mrn_updated,
+            "metadata_updated": metadata_updated,
+        },
     )
     return {
         "encounter_uuid": encounter.uuid,
@@ -588,6 +593,10 @@ def refresh_encounter_from_source(db, *, user, encounter_uuid: str, remote_addr:
         "images_before": before,
         "images_after": after,
         "images_added": max(0, after - before),
+        "images_updated": int(outcome.get("images_updated") or 0),
+        "reports_added": reports_added,
+        "mrn_updated": mrn_updated,
+        "metadata_updated": metadata_updated,
         # Phrased as a statement about the source, not about what was captured -
         # an empty result may simply mean the images have not been uploaded yet.
         "source_reported": outcome,

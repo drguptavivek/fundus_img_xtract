@@ -34,14 +34,10 @@ def _link(**kwargs):
 
 
 def test_a_fully_synced_session_is_not_incomplete_despite_a_higher_source_count():
-    """source_image_count counts `consent`, which /listImages never returns.
+    """The source can report auxiliary files beyond the nine clinical gaze positions."""
+    link = _link(source_image_count=11, local_image_count=9)
 
-    Comparing against it reports nearly every complete session as short by one,
-    which is what made the old signal useless.
-    """
-    link = _link(source_image_count=11, local_image_count=10)
-
-    assert inventory_image_count(link) == 10
+    assert inventory_image_count(link) == 9
     assert session_is_incomplete(link) is False
 
 

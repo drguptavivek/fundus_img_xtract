@@ -20,6 +20,15 @@ def run_iitk_config_sync_task(self, config_id: int, full: bool = False) -> dict:
     return sync_config(config_id, full=full)
 
 
+@celery_app.task(name="celery_tasks.tasks.iitk_tasks.run_iitk_date_sync_job_task", acks_late=True)
+def run_iitk_date_sync_job_task(
+    job_id: int, user_id: int | None = None, hospital_id: int | None = None,
+) -> dict:
+    from encounter_sets.source_sync import run_iitk_job
+
+    return run_iitk_job(job_id, user_id=user_id)
+
+
 @celery_app.task(
     name="celery_tasks.tasks.iitk_tasks.queue_active_iitk_syncs_task",
     bind=True,

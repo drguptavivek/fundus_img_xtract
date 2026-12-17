@@ -93,7 +93,7 @@
 
   <div class="col-12 col-xl-4">
     <div class="card shadow-sm h-100">
-      <div class="card-header">Historical Backfill</div>
+        <div class="card-header">Historical Sync</div>
       <div class="card-body">
         <form method="post"
               action="{{ url_for('fundus_api.sync_selected_remidio_api_project') }}"
@@ -104,8 +104,16 @@
               data-json-api-reload-url="{{ url_for('remidio_api_uploads.remidio_api_sync_workspace', project_id=selected_project_id) }}"
               data-json-api-reload-target="#remidio-api-sync-workspace">
           {{ csrf_field() }}
-          <input type="hidden" name="mode" value="historical_manual">
           <div class="row g-3">
+            <div class="col-12">
+              <label class="form-label" for="historical-mode">Action</label>
+              <select class="form-select" id="historical-mode" name="mode">
+                <option value="historical_manual">Fetch missing exams and files</option>
+                <option value="update_existing_metadata">Update metadata</option>
+                <option value="update_existing_files">Update files</option>
+                <option value="update_existing_full">Update full</option>
+              </select>
+            </div>
             <div class="col-12 col-md-6 col-xl-12">
               <label class="form-label" for="historical-start-date">From</label>
               <input class="form-control" id="historical-start-date" type="date" name="start_date" value="{{ historical_start_date.isoformat() }}" required>
@@ -125,7 +133,7 @@
               </div>
             </div>
             <div class="col-12">
-              <button class="btn btn-primary w-100" type="submit">Queue Backfill</button>
+              <button class="btn btn-primary w-100" type="submit">Queue Sync</button>
             </div>
           </div>
         </form>
@@ -294,11 +302,23 @@
                   <td class="small">{{ group.route_ids|join(', ') if group.route_ids else '-' }}</td>
                   <td class="small">
                     <div>{{ group.pull_summary.exams_seen }} exams</div>
+                    {% if group.pull_summary.linked_exams_matched is not none %}
+                    <div class="text-muted">{{ group.pull_summary.linked_exams_matched }} linked exams matched</div>
+                    {% else %}
                     <div class="text-muted">{{ group.pull_summary.images_seen }} images · {{ group.pull_summary.reports_seen }} reports</div>
+                    {% endif %}
                   </td>
                   <td class="small">
+                    {% if group.pull_summary.mrns_changed is not none %}
+                    <div>{{ group.pull_summary.mrns_changed }} {{ 'MRNs would change' if group.dry_run else 'MRNs updated' }}</div>
+                    {% endif %}
+                    {% if group.pull_summary.metadata_updated is not none %}
+                    <div>{{ group.pull_summary.metadata_updated }} other metadata updates</div>
+                    {% endif %}
+                    {% if group.pull_summary.mrns_changed is none or job.mode == 'update_existing_full' %}
                     <div>Images {{ group.ingest_summary.images_downloaded }} saved · {{ group.ingest_summary.images_skipped }} skipped</div>
                     <div>Reports {{ group.ingest_summary.reports_downloaded }} saved · {{ group.ingest_summary.reports_skipped }} skipped</div>
+                    {% endif %}
                     {% if group.ingest_summary.route_errors or group.ingest_summary.download_errors %}
                     <div class="text-danger">{{ group.ingest_summary.route_errors }} route errors · {{ group.ingest_summary.download_errors }} download errors</div>
                     {% endif %}

@@ -2,6 +2,7 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from types import SimpleNamespace
 from uuid import uuid4
 
 from PIL import Image
@@ -20,9 +21,10 @@ from iitk_api_integration.service import (
     save_project_connection,
     site_mapping_catalog,
 )
-from models import CeleryBeatSchedule, EncounterSetImage, Hospital, LabUnit, PatientEncounters, Project
+from models import CeleryBeatSchedule, EncounterSetImage, Hospital, LabUnit, PatientEncounters, Project, SensitiveOperationAudit
 from upload_profiles.models import ProjectUploadProfile, UploadProfile, UploadProfileEncounterSetType
 from utils.encryption import decrypt_password_with_salt
+from tests.conftest import create_authenticated_client
 
 
 def jpeg(color="blue") -> bytes:
@@ -102,6 +104,60 @@ def test_partial_session_is_created_then_updated_in_place(db_session, core_test_
     assert all((tmp_path / image.folder_rel / image.original_filename).exists() for image in images)
     assert [image.metadata_json["source_filename"] for image in images] == ["private-primary.jpg", "private-up.jpg"]
     assert all(image.original_filename != image.metadata_json["source_filename"] for image in images)
+
+    corrected = replace(source("complete", 3, ("primary", "up")), mrn="MRN-2")
+    unchanged_inventory = link.source_metadata_json["upstream_image_inventory_payload"]
+    encounter.encounter_verified_status = "verified"
+    db_session.flush()
+
+    _persist_session(runtime, corrected, second_inventory, {}, update_metadata=False, existing_only=True)
+    assert encounter.patient_id == "MRN-1"
+    _persist_session(runtime, corrected, None, {}, existing_only=True)
+    assert encounter.patient_id == "MRN-2"
+    assert encounter.metadata_json["patient"]["hospital_UHID"] == "MRN-2"
+    assert encounter.encounter_verified_status == "verified"
+    assert link.source_metadata_json["upstream_image_inventory_payload"] == unchanged_inventory
+    assert db_session.query(EncounterSetImage.id).order_by(EncounterSetImage.id).all() == [(image.id,) for image in images]
+    assert db_session.query(SensitiveOperationAudit).filter_by(operation_type="iitk_mrn_correction").count() == 1
+
+
+def test_browser_source_sync_reports_iitk_metadata_progress(db_session, core_test_data, admin_user, app, monkeypatch, tmp_path):
+    from encounter_sets import source_sync
+    from iitk_api_integration import service
+
+    runtime = setup_config(db_session, core_test_data)
+    monkeypatch.setattr(service, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(service, "_runtime_from_row", lambda config: runtime)
+    _persist_session(runtime, source("partial", 0, ()), inventory(), {})
+    original = db_session.query(PatientEncounters).filter_by(project_id=runtime.project_id).one()
+
+    corrected = replace(source("partial", 0, ()), mrn="MRN-2")
+    unlinked = replace(corrected, session_id="unlinked-session", mrn="UNLINKED")
+
+    class MetadataClient:
+        def __init__(self, token, *, base_url):
+            pass
+
+        def list_sessions(self, **kwargs):
+            assert kwargs["from_date"] == kwargs["to_date"] == "2026-08-01"
+            return SimpleNamespace(sessions=[corrected, unlinked], next_page_token=None)
+
+    monkeypatch.setattr(service, "IITKClient", MetadataClient)
+    monkeypatch.setattr(source_sync, "dispatch", lambda jobs, *, user_id: None)
+    client = create_authenticated_client(app, admin_user, db_session)
+    response = client.post(f"/api/encounter-sets/projects/{runtime.project_id}/source-sync", json={
+        "start_date": "2026-08-01", "end_date": "2026-08-01", "mode": "update_existing_metadata",
+    })
+    assert response.status_code == 202
+    result = response.get_json()["data"]
+    assert client.get(result["progress_url"]).get_json()["data"]["jobs"][0]["status"] == "queued"
+
+    assert source_sync.run_iitk_job(result["job_ids"]["iitk"], user_id=admin_user.id)["status"] == "completed"
+    progress = client.get(result["progress_url"]).get_json()["data"]["jobs"]
+    assert progress == [{"source": "IIT-K", "status": "completed", "finished": 1, "total": 1, "failed": 0, "error": None}]
+    db_session.refresh(original)
+    assert original.patient_id == "MRN-2"
+    assert db_session.query(PatientEncounters).filter_by(project_id=runtime.project_id).count() == 1
 
 
 def test_inventory_sync_backfills_exact_source_filename_without_redownload(

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 from auth.utils import utcnow
 from db_transaction_manager import get_db_session
 from encounter_set_types.models import EncounterSetType
-from models import BASE_DIR, Camera, EncounterSetImage, Hospital, LabUnit, PatientEncounters, Project
+from models import BASE_DIR, Camera, EncounterSetImage, Hospital, LabUnit, PatientEncounters, Project, SensitiveOperationAudit
 from upload_profiles.models import ProjectUploadProfile, UploadProfile, UploadProfileEncounterSetType
 from upload_profiles.service import manager_lab_unit_ids
 from utils.encryption import decrypt_password_with_salt, encrypt_password_with_salt, generate_salt
@@ -277,6 +277,65 @@ def sync_config(config_id: int, *, full: bool = False, since_date: date | None =
         raise
 
 
+def sync_date_range(
+    config_id: int, *, start_date: date, end_date: date, existing_only: bool,
+    update_metadata: bool, update_files: bool, dry_run: bool, actor_user_id: int | None,
+) -> dict[str, Any]:
+    """Recheck one historical window without advancing the incremental cursor."""
+    if dry_run:
+        with get_db_session() as db:
+            config = db.get(IITKApiProjectConfig, config_id)
+            if config is None or not config.active:
+                raise IITKConfigError("IITK project configuration was not found or inactive.")
+            runtime = _runtime_from_row(config)
+    else:
+        runtime = _begin_sync(config_id)
+        if runtime is None:
+            raise IITKConfigError("An IITK synchronization is already running. Retry this job when it finishes.")
+
+    result = {"sessions_seen": 0, "linked_sessions_matched": 0, "encounters_created": 0, "encounters_updated": 0,
+              "images_created": 0, "images_updated": 0, "images_unchanged": 0, "images_failed": 0, "failed": 0}
+    try:
+        client = IITKClient(runtime.token, base_url=runtime.base_url)
+        sessions = _collect_sessions(
+            client, runtime, full=False, since_date=start_date, through_date=end_date, heartbeat=not dry_run,
+        )
+        sessions = {
+            key: session for key, session in sessions.items()
+            if start_date <= _parse_datetime(session.started_at).date() <= end_date
+        }
+        result["sessions_seen"] = len(sessions)
+        with get_db_session() as db:
+            linked = set(db.scalars(select(IITKApiSessionLink.source_session_id).where(
+                IITKApiSessionLink.config_id == config_id,
+                IITKApiSessionLink.source_session_id.in_(sessions),
+            )))
+        result["linked_sessions_matched"] = len(linked)
+        if not dry_run:
+            for session in sessions.values():
+                if existing_only and session.session_id not in linked:
+                    continue
+                try:
+                    counts = _sync_session(
+                        client, runtime, session, update_metadata=update_metadata, update_files=update_files,
+                        existing_only=existing_only, actor_user_id=actor_user_id,
+                    )
+                    for key in ("encounters_created", "encounters_updated", "images_created", "images_updated", "images_unchanged", "images_failed"):
+                        result[key] += counts[key]
+                    result["failed"] += bool(counts["images_failed"])
+                except Exception as exc:  # noqa: BLE001
+                    result["failed"] += 1
+                    _record_session_error(config_id, session, exc)
+                    LOGGER.warning("IITK date sync failed config_id=%s session_ref=%s error=%s",
+                                   config_id, _opaque(session.session_id), sanitize_log_value(exc))
+            _finish_sync(config_id, result=result, advance_cursor=False)
+        return result
+    except Exception as exc:
+        if not dry_run:
+            _finish_sync(config_id, error=exc, advance_cursor=False)
+        raise
+
+
 def inventory_image_count(link: IITKApiSessionLink) -> int | None:
     """How many images /listImages actually returned for this session.
 
@@ -467,7 +526,8 @@ def admin_context(db: Session, *, manager_user_id: int) -> dict[str, Any]:
 
 
 def _collect_sessions(
-    client: IITKClient, runtime: RuntimeConfig, *, full: bool, since_date: date | None = None
+    client: IITKClient, runtime: RuntimeConfig, *, full: bool, since_date: date | None = None,
+    through_date: date | None = None, heartbeat: bool = True,
 ) -> dict[str, IITKSessionDTO]:
     result: dict[str, IITKSessionDTO] = {}
     if since_date is not None and not full:
@@ -483,10 +543,13 @@ def _collect_sessions(
             recent = runtime.sync_from_date
         filters = [{"from_date": recent.isoformat()}]
     for item in filters:
+        if through_date is not None:
+            item["to_date"] = through_date.isoformat()
         page_token = None
         for _ in range(1000):
             page = client.list_sessions(site=runtime.site_filter, limit=200, page_token=page_token, **item)
-            _touch_sync_heartbeat(runtime.id)
+            if heartbeat:
+                _touch_sync_heartbeat(runtime.id)
             result.update({row.session_id: row for row in page.sessions})
             page_token = page.next_page_token
             if not page_token:
@@ -503,7 +566,11 @@ def _session_is_excluded(config_id: int, source_session_id: str) -> bool:
         return bool(excluded_source_refs(db, IITK_SESSION, {iitk_session_ref(config_id, source_session_id)}))
 
 
-def _sync_session(client: IITKClient, runtime: RuntimeConfig, session_dto: IITKSessionDTO) -> dict[str, int]:
+def _sync_session(
+    client: IITKClient, runtime: RuntimeConfig, session_dto: IITKSessionDTO, *,
+    update_metadata: bool = True, update_files: bool = True, existing_only: bool = False,
+    actor_user_id: int | None = None,
+) -> dict[str, int]:
     _touch_sync_heartbeat(runtime.id)
     if _session_is_excluded(runtime.id, session_dto.session_id):
         LOGGER.info(
@@ -513,6 +580,10 @@ def _sync_session(client: IITKClient, runtime: RuntimeConfig, session_dto: IITKS
         )
         return {"encounters_created": 0, "encounters_updated": 0, "images_created": 0,
                 "images_updated": 0, "images_unchanged": 0, "images_failed": 0}
+    if not update_files:
+        return _persist_session(
+            runtime, session_dto, None, {}, existing_only=True, actor_user_id=actor_user_id,
+        )
     inventory = client.list_images(session_dto.session_id)
     _touch_sync_heartbeat(runtime.id)
     clinical_images = tuple(image for image in inventory.images if image.position in POSITION_ORDER)
@@ -541,7 +612,10 @@ def _sync_session(client: IITKClient, runtime: RuntimeConfig, session_dto: IITKS
                 download_errors.append(f"{image.position}: {str(sanitize_log_value(exc))[:300]}")
             finally:
                 _touch_sync_heartbeat(runtime.id)
-    result = _persist_session(runtime, session_dto, inventory, downloaded)
+    result = _persist_session(
+        runtime, session_dto, inventory, downloaded, update_metadata=update_metadata,
+        existing_only=existing_only, actor_user_id=actor_user_id,
+    )
     result["images_failed"] = len(download_errors)
     if download_errors:
         with get_db_session() as db:
@@ -552,13 +626,19 @@ def _sync_session(client: IITKClient, runtime: RuntimeConfig, session_dto: IITKS
     return result
 
 
-def _persist_session(runtime: RuntimeConfig, source: IITKSessionDTO, inventory: IITKImageInventory, downloaded: dict[str, bytes]) -> dict[str, int]:
+def _persist_session(
+    runtime: RuntimeConfig, source: IITKSessionDTO, inventory: IITKImageInventory | None,
+    downloaded: dict[str, bytes], *, update_metadata: bool = True, existing_only: bool = False,
+    actor_user_id: int | None = None,
+) -> dict[str, int]:
     counts = {"encounters_created": 0, "encounters_updated": 0, "images_created": 0, "images_updated": 0, "images_unchanged": 0, "images_failed": 0}
     now = utcnow()
     stored_images: list[EncounterSetImage] = []
     with get_db_session() as db:
         link = db.query(IITKApiSessionLink).filter_by(config_id=runtime.id, source_session_id=source.session_id).with_for_update().one_or_none()
         encounter = db.get(PatientEncounters, link.patient_encounter_id) if link else None
+        if encounter is None and (existing_only or inventory is None):
+            return counts
         capture_dt = _parse_datetime(source.started_at)
         effective_site = _effective_encounter_site(encounter, source.site)
         destination = _resolve_site_destination(db, runtime, source_site=source.site, effective_site=effective_site)
@@ -582,14 +662,33 @@ def _persist_session(runtime: RuntimeConfig, source: IITKSessionDTO, inventory: 
                 source_metadata_json=_source_audit_metadata(source, inventory))
             db.add(link)
             counts["encounters_created"] = 1
-        else:
-            encounter.name = f"IITK MRN {source.mrn}"
-            encounter.patient_id = source.mrn
+        elif update_metadata:
+            mrn = (source.mrn or "").strip()
+            if mrn:
+                patient = (encounter.metadata_json or {}).get("patient")
+                old_uhid = patient.get("hospital_UHID") if isinstance(patient, dict) else None
+                if encounter.patient_id != mrn or old_uhid != mrn:
+                    audit = SensitiveOperationAudit(
+                        user_id=actor_user_id, operation_type="iitk_mrn_correction", status="completed",
+                    )
+                    audit.set_request_details({"config_id": runtime.id, "source_link_id": link.id})
+                    audit.set_result_details({"patient_encounter_id": encounter.id})
+                    db.add(audit)
+                encounter.name = f"IITK MRN {mrn}"
+                encounter.patient_id = mrn
             encounter.capture_date = capture_dt.date().isoformat()
             encounter.capture_date_dt = capture_dt.date()
-            encounter.lab_unit_id = destination.lab_unit_id
+            if not existing_only:
+                encounter.lab_unit_id = destination.lab_unit_id
             encounter.metadata_json = metadata
             counts["encounters_updated"] = 1
+        if inventory is None:
+            link.source_metadata_json = {**(link.source_metadata_json or {}), **_source_audit_metadata(source, None)}
+            link.source_status = source.status
+            link.source_image_count = source.image_count
+            link.last_seen_at = now
+            link.last_synced_at = now
+            return counts
         db.flush()
         images_by_position = {row.spatial_position: row for row in encounter.encounter_set_images}
         present_positions = {POSITION_ORDER[item.position] for item in inventory.images}
@@ -698,18 +797,20 @@ def _normalize_iitk_local_filename(image: EncounterSetImage, position: str) -> N
     image.original_filename = target_name
 
 
-def _source_audit_metadata(source: IITKSessionDTO, inventory: IITKImageInventory) -> dict[str, Any]:
+def _source_audit_metadata(source: IITKSessionDTO, inventory: IITKImageInventory | None) -> dict[str, Any]:
     normalized = asdict(source)
     normalized.pop("raw_payload", None)
-    return {
+    metadata = {
         **normalized,
         "upstream_session_payload": source.raw_payload or dict(normalized),
-        "upstream_image_inventory_payload": inventory.raw_payload or {
+    }
+    if inventory is not None:
+        metadata["upstream_image_inventory_payload"] = inventory.raw_payload or {
             "sessionId": inventory.session_id,
             "mode": inventory.mode,
             "images": [_normalized_image_payload(item) for item in inventory.images],
-        },
-    }
+        }
+    return metadata
 
 
 def _normalized_image_payload(item: IITKImageDTO) -> dict[str, Any]:
@@ -748,7 +849,9 @@ def _encounter_metadata(
 ) -> dict:
     result = dict(existing or {})
     patient = dict(result.get("patient") if isinstance(result.get("patient"), dict) else {})
-    patient.update({"hospital_UHID": source.mrn, "patient_age_yrs": source.age, "sex": source.gender})
+    patient.update({"patient_age_yrs": source.age, "sex": source.gender})
+    if (source.mrn or "").strip():
+        patient["hospital_UHID"] = source.mrn.strip()
     patient.setdefault("site_recruitment", destination.effective_site)
     result["patient"] = patient
     result["encounter"] = {**(result.get("encounter") if isinstance(result.get("encounter"), dict) else {}),
@@ -924,7 +1027,9 @@ def _begin_sync(config_id: int) -> RuntimeConfig | None:
         return runtime
 
 
-def _finish_sync(config_id: int, *, result: dict | None = None, error: Exception | None = None) -> None:
+def _finish_sync(
+    config_id: int, *, result: dict | None = None, error: Exception | None = None, advance_cursor: bool = True,
+) -> None:
     project_id = None
     with get_db_session() as db:
         row = db.get(IITKApiProjectConfig, config_id)
@@ -932,7 +1037,8 @@ def _finish_sync(config_id: int, *, result: dict | None = None, error: Exception
             project_id = row.project_id
             row.sync_started_at = None
             if error is None:
-                row.last_success_at = utcnow()
+                if advance_cursor:
+                    row.last_success_at = utcnow()
                 row.last_error = None if not result or not result.get("failed") else f"{result['failed']} session(s) failed."
             else:
                 row.last_error = str(sanitize_log_value(error))[:1000]

@@ -266,6 +266,8 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [EncounterSet Grading API](docs/API/encounter-set-grading/README.md) - Mutable effective policy plans, frozen runtime records, and lazy post-revision reconciliation
 - [Grader Dashboard API](docs/API/grading-dashboard/README.md) - Project image and EncounterSet queues, current-user eligibility, daily mixed grading history, filters, pagination, and session trends
 - [API Documentation](docs/API/README.md) - Canonical JSON/API contracts for mobile, scoping, uploads, Remidio integration, analytics, admin, datasets, jobs, and KPI consumers
+- [Remidio API Integration](docs/API/remidio-integration/README.md) - Exam pulls, routing, and MRN correction for linked encounters
+- [EncounterSet Source Sync](docs/API/encounter-source-sync/README.md) - Remidio and IIT-K date and month actions with progress
 - [Public KPI API](docs/API/public-analytics/README.md) - Cached system-wide JSON and HTMX aggregates for public and mobile consumers
 - [Mobile API and hosted PWA](docs/API/mobile/README.md) - Bearer-auth mobile surface (platform metadata, mandatory CAPTCHA, device enrolment, uploads, field encounter browser) and the `/mobile/` PWA served from `static/mobile-pwa/`
 - [Mobile PWA console errors](docs/errors/mobile-pwa-console-errors.md) - Triage of `/mobile/#/login` DevTools errors: the firewalled CanvasKit fetch that stops the app loading, the Roboto webfont timeout, the host-dependent `manifest.webmanifest` login-guard gap, and the extension noise to ignore

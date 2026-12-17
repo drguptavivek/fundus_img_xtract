@@ -4,11 +4,12 @@
 single-patient re-pull used to blank the value a date pull had established.
 Routing survived on the numeric-site fallback, which is what made this quiet.
 """
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 
-from models import RemidioConnection, RemidioExam, RemidioSite
+from models import PatientEncounters, RemidioConnection, RemidioExam, RemidioSite
 from remidio_api_integration.persistence import upsert_exam_payloads
 from remidio_api_integration.schemas import RemidioExamPayload
 
@@ -148,7 +149,6 @@ def test_competing_exam_insert_is_reused_without_aborting_transaction(db_session
 
 
 def test_repeated_exam_in_one_pull_is_counted_as_update(db_session, connection):
-    from dataclasses import replace
     from models import RemidioImage, RemidioReport
     from remidio_api_integration.schemas import RemidioImagePayload, RemidioReportPayload
 
@@ -175,3 +175,20 @@ def test_repeated_exam_in_one_pull_is_counted_as_update(db_session, connection):
     exam = db_session.query(RemidioExam).filter_by(remidio_connection_id=connection.id).one()
     assert db_session.query(RemidioImage).filter_by(remidio_exam_id=exam.id).count() == 1
     assert db_session.query(RemidioReport).filter_by(remidio_exam_id=exam.id).count() == 1
+
+
+def test_repeat_pull_repairs_stale_legacy_link_and_blank_pull_keeps_mrn(db_session, connection):
+    payload = _payload(site_custom_identifier="comoph_4834", pull_source="getExamsByDate")
+    upsert_exam_payloads(db_session, connection_id=connection.id, payloads=[payload])
+    exam = db_session.query(RemidioExam).filter_by(remidio_connection_id=connection.id).one()
+    encounter = PatientEncounters(name="Legacy", patient_id="old-mrn", capture_date="2026-04-01")
+    exam.patient_encounter = encounter
+    db_session.flush()
+
+    upsert_exam_payloads(db_session, connection_id=connection.id, payloads=[payload])
+    assert encounter.patient_id == exam.remidio_patient_mrn == "MRN-1"
+    assert encounter.metadata_json is None
+
+    blank_payload = replace(payload, remidio_patient_mrn=" ")
+    upsert_exam_payloads(db_session, connection_id=connection.id, payloads=[blank_payload])
+    assert encounter.patient_id == exam.remidio_patient_mrn == "MRN-1"

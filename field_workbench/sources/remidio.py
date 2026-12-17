@@ -171,6 +171,18 @@ def retry_fetch(db, *, project_id: int, user, scope, remote_addr: str | None) ->
     return status
 
 
+def refresh_encounter(db, *, encounter, user, scope) -> dict:
+    try:
+        outcome = remidio_service.refresh_linked_encounter(db, encounter=encounter, actor_user_id=user.id)
+    except RemidioIntegrationError as exc:
+        raise FieldConflict(str(exc), code="source_refresh_failed") from exc
+    if outcome is not None:
+        return outcome
+    if not encounter.patient_id:
+        raise FieldConflict("This encounter has no patient identifier.", code="no_patient_id")
+    return refetch_patient(db, project_id=encounter.project_id, user=user, scope=scope, mrn=encounter.patient_id)
+
+
 def refetch_patient(db, *, project_id: int, user, scope, mrn: str, site_custom_identifier: str | None = None) -> dict:
     """Re-pull one patient's latest exam and ingest it.
 

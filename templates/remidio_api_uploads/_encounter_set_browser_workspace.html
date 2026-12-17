@@ -140,14 +140,36 @@
           <span class="badge text-bg-light float-end">{{ bulk_verification_month_rows | length }}</span>
         </button></li>
           {% endif %}
-          {% if can_fetch_missing_remidio %}
+          {% if can_sync_encounter_sources %}
+          <li><hr class="dropdown-divider"></li>
+          <li><h6 class="dropdown-header">Update records</h6></li>
+          {% for label, mode in [
+            ('Update metadata', 'update_existing_metadata'),
+            ('Update files', 'update_existing_files'),
+            ('Update full', 'update_existing_full'),
+            ('Fetch missing', 'historical_manual'),
+          ] %}
+          {% for period, from_date, to_date in [
+            ('date', selected_date.isoformat() if selected_date else '', selected_date.isoformat() if selected_date else ''),
+            ('month', remidio_fetch_start_date, remidio_fetch_end_date),
+          ] %}
+          {% if from_date %}
           <li><button class="dropdown-item"
                 type="button"
                 data-bs-toggle="modal"
-                data-bs-target="#fetchMissingRemidioModal">
-          <i class="bi bi-cloud-download" aria-hidden="true"></i>
-          <span class="ms-2">Fetch missing Remidio</span>
-        </button></li>
+                data-bs-target="#fetchMissingRemidioModal"
+                data-remidio-mode="{{ mode }}"
+                data-remidio-start="{{ from_date }}"
+                data-remidio-end="{{ to_date }}">{{ label }} · {{ period }}</button></li>
+          {% endif %}
+          {% endfor %}
+          {% endfor %}
+          <li><button class="dropdown-item" type="button" data-bs-toggle="modal"
+                data-bs-target="#fetchMissingRemidioModal" data-remidio-mode="historical_manual"
+                data-remidio-start="{{ remidio_fetch_start_date }}" data-remidio-end="{{ remidio_fetch_end_date }}">
+              Fetch missing · custom range
+          </button></li>
+          <li><hr class="dropdown-divider"></li>
           {% endif %}
           <li><button class="dropdown-item"
                 type="button"
@@ -179,19 +201,20 @@
     </div>
   </div>
 
-  {% if can_fetch_missing_remidio %}
+  {% if can_sync_encounter_sources %}
   <div class="modal fade" id="fetchMissingRemidioModal" tabindex="-1" aria-labelledby="fetchMissingRemidioModalLabel" aria-hidden="true">
     <div class="modal-dialog">
       <div class="modal-content">
         <form data-fetch-missing-remidio-form
-              data-url="{{ url_for('fundus_api.sync_remidio_api_project', project_id=selected_project_id) }}">
+              data-url="{{ url_for('fundus_api.queue_encounter_source_sync', project_id=selected_project_id) }}">
           {{ csrf_field() }}
+          <input type="hidden" name="mode" value="historical_manual">
           <div class="modal-header">
-            <h2 class="modal-title fs-5" id="fetchMissingRemidioModalLabel">Fetch missing Remidio records</h2>
+            <h2 class="modal-title fs-5" id="fetchMissingRemidioModalLabel">Update source records</h2>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
-            <p class="text-muted">Re-fetch all configured Remidio routes for this project. Existing records are handled idempotently.</p>
+            <p class="text-muted" data-remidio-action-description></p>
             <div class="row g-3">
               <div class="col-sm-6">
                 <label class="form-label" for="remidio-fetch-start-date">Start date</label>
@@ -202,12 +225,17 @@
                 <input class="form-control" id="remidio-fetch-end-date" name="end_date" type="date" value="{{ remidio_fetch_end_date }}" required>
               </div>
             </div>
-            <div class="alert alert-warning mt-3 mb-0">This creates a live recovery job and may download exams and images that are not present locally.</div>
-            <div class="small mt-2" data-fetch-missing-remidio-modal-status></div>
+            <div class="mt-3 d-none" data-source-sync-progress>
+              <div class="progress" role="progressbar" aria-label="Source sync progress" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 100%"></div>
+              </div>
+              <div class="small mt-2" data-source-sync-progress-details></div>
+            </div>
+            <div class="small mt-2" role="status" aria-live="polite" data-fetch-missing-remidio-modal-status></div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button type="submit" class="btn btn-primary">Create recovery job</button>
+            <button type="submit" class="btn btn-primary">Queue sync</button>
           </div>
         </form>
       </div>
@@ -304,6 +332,7 @@
           <button type="button" class="btn btn-sm btn-outline-secondary"
                   id="refresh-source-btn-{{ detail.id }}"
                   data-refresh-url="{{ url_for('fundus_api.refresh_encounter_source', uuid=detail.uuid) }}"
+                  data-refresh-workspace-url="{{ url_for('remidio_api_uploads.encounter_set_browser_workspace', project_id=selected_project_id, month=selected_month, date=selected_date.isoformat() if selected_date else '', encounter_id=detail.id) }}"
                   data-encounter-id="{{ detail.id }}"
                   title="Ask the upstream source for this encounter's images again">
             Refresh from source
@@ -735,12 +764,29 @@
         if (!status) return;
         if (r.ok && r.body.data) {
           var added = r.body.data.images_added || 0;
-          if (added > 0) {
+          var updated = r.body.data.images_updated || 0;
+          var reports = r.body.data.reports_added || 0;
+          var changed = r.body.data.mrn_updated || r.body.data.metadata_updated || added > 0 || updated > 0 || reports > 0;
+          var message = r.body.data.mrn_updated ? 'MRN updated.' : 'Source refreshed.';
+          if (added) message += ' Added ' + added + ' image(s).';
+          if (updated) message += ' Updated ' + updated + ' image(s).';
+          if (reports) message += ' Added ' + reports + ' report(s).';
+          if (changed && window.htmx) {
+            return window.htmx.ajax('GET', btn.dataset.refreshWorkspaceUrl, {
+              target: '#encounter-set-browser-workspace', swap: 'innerHTML'
+            }).then(function () {
+              var refreshedStatus = document.getElementById('refresh-source-status-' + id);
+              if (refreshedStatus) {
+                refreshedStatus.className = 'small text-success mt-2 w-100';
+                refreshedStatus.textContent = message;
+              }
+            });
+          } else if (changed) {
             status.className = 'small text-success mt-2 w-100';
-            status.textContent = 'Added ' + added + ' image(s). Reload to see them.';
+            status.textContent = message + ' Reload to see the changes.';
           } else {
             status.className = 'small text-muted mt-2 w-100';
-            status.textContent = 'The source has no further images for this encounter yet. Try again later.';
+            status.textContent = 'The source returned no changes for this encounter.';
           }
         } else {
           status.className = 'small text-warning mt-2 w-100';

@@ -382,13 +382,84 @@
     }
   });
 
+  document.addEventListener('show.bs.modal', function (event) {
+    if (event.target.id !== 'fetchMissingRemidioModal') return;
+    const form = event.target.querySelector('[data-fetch-missing-remidio-form]');
+    const action = event.relatedTarget?.dataset;
+    if (!form || !action) return;
+    if (form.dataset.progressUrl) return;
+    form.elements.mode.value = action.remidioMode;
+    form.elements.start_date.value = action.remidioStart;
+    form.elements.end_date.value = action.remidioEnd;
+    const options = {
+      update_existing_metadata: ['Update metadata', 'Refresh tabular source data on existing encounters.'],
+      update_existing_files: ['Update files', 'Check source images and reports for existing encounters.'],
+      update_existing_full: ['Update full', 'Refresh metadata and check source files for existing encounters.'],
+      historical_manual: ['Fetch missing records', 'Import missing encounters and files from configured sources.'],
+    };
+    const [title, description] = options[action.remidioMode];
+    form.querySelector('.modal-title').textContent = title;
+    form.querySelector('[data-remidio-action-description]').textContent = description;
+    form.querySelector('[data-fetch-missing-remidio-modal-status]').textContent = '';
+    form.querySelector('[data-source-sync-progress]').classList.add('d-none');
+    form.querySelector('button[type="submit"]').disabled = false;
+  });
+
+  async function pollSourceSync(form, url) {
+    const progress = form.querySelector('[data-source-sync-progress]');
+    const bar = progress.querySelector('.progress-bar');
+    const meter = bar.parentElement;
+    const details = progress.querySelector('[data-source-sync-progress-details]');
+    const status = form.querySelector('[data-fetch-missing-remidio-modal-status]');
+    const pageStatus = document.querySelector('[data-remidio-fetch-status]');
+    const submit = form.querySelector('button[type="submit"]');
+    try {
+      const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store'});
+      const payload = await response.json();
+      if (!response.ok || !payload.success) throw new Error(payload.message || 'Could not read sync progress.');
+      if (!form.isConnected || form.dataset.progressUrl !== url) return;
+      const jobs = payload.data.jobs;
+      const active = jobs.some(function (job) { return ['queued', 'processing'].includes(job.status); });
+      const total = jobs.reduce(function (count, job) { return count + job.total; }, 0);
+      const finished = jobs.reduce(function (count, job) { return count + job.finished; }, 0);
+      const percent = total ? Math.round(100 * finished / total) : 0;
+      meter.setAttribute('aria-valuenow', String(percent));
+      bar.style.width = percent + '%';
+      bar.classList.toggle('progress-bar-animated', active);
+      details.replaceChildren(...jobs.map(function (job) {
+        const line = document.createElement('div');
+        const state = job.status.replaceAll('_', ' ');
+        line.textContent = job.source + ' · ' + state + ' · ' + job.finished + '/' + job.total + ' items finished'
+          + (job.failed ? ' · ' + job.failed + ' with errors' : '')
+          + (job.error ? ' · ' + job.error : '');
+        return line;
+      }));
+      const hasErrors = jobs.some(function (job) { return job.failed || ['failed', 'partial_error'].includes(job.status); });
+      const stopped = jobs.some(function (job) { return ['cancelled', 'paused'].includes(job.status); });
+      status.textContent = active ? 'Sync in progress…' : hasErrors ? 'Sync ended with errors.'
+        : stopped ? 'Sync stopped.' : 'Sync complete. Reload to see updated encounters.';
+      if (pageStatus) {
+        pageStatus.textContent = status.textContent;
+        pageStatus.className = 'small text-muted';
+      }
+      if (active) {
+        window.setTimeout(function () { if (form.isConnected) pollSourceSync(form, url); }, 2500);
+      } else {
+        delete form.dataset.progressUrl;
+      }
+    } catch (error) {
+      status.textContent = error.message + ' Retrying…';
+      window.setTimeout(function () { if (form.isConnected && form.dataset.progressUrl === url) pollSourceSync(form, url); }, 5000);
+      submit.disabled = true;
+    }
+  }
+
   document.addEventListener('submit', async function (event) {
     const form = event.target.closest('[data-fetch-missing-remidio-form]');
     if (!form) return;
     event.preventDefault();
     const submit = form.querySelector('button[type="submit"]');
     const modalStatus = form.querySelector('[data-fetch-missing-remidio-modal-status]');
-    const pageStatus = document.querySelector('[data-remidio-fetch-status]');
     const startDate = form.elements.start_date.value;
     const endDate = form.elements.end_date.value;
     if (endDate < startDate) {
@@ -397,7 +468,7 @@
       return;
     }
     submit.disabled = true;
-    modalStatus.textContent = 'Creating recovery job…';
+    modalStatus.textContent = 'Creating sync job…';
     modalStatus.className = 'small mt-2 text-muted';
     try {
       const response = await fetch(form.dataset.url, {
@@ -407,42 +478,18 @@
         body: JSON.stringify({
           start_date: startDate,
           end_date: endDate,
-          mode: 'historical_manual',
-          dry_run: false,
-          limit: 200,
+          mode: form.elements.mode.value,
         }),
       });
       const payload = await response.json().catch(function () { return {}; });
-      if (!response.ok || payload.success === false) throw new Error(payload.error || payload.message || 'Could not create recovery job.');
-      const data = payload.data || {};
-      const message = payload.message + (data.job_id ? ' Job ' + data.job_id + '.' : '');
-      modalStatus.textContent = message;
-      modalStatus.className = 'small mt-2 text-success';
-      if (data.status_url) {
-        modalStatus.appendChild(document.createTextNode(' '));
-        const modalLink = document.createElement('a');
-        modalLink.href = data.status_url;
-        modalLink.textContent = 'View live results';
-        modalStatus.appendChild(modalLink);
-      }
-      if (pageStatus) {
-        pageStatus.textContent = message;
-        pageStatus.className = 'small text-success';
-        if (data.status_url) {
-          pageStatus.appendChild(document.createTextNode(' '));
-          const pageLink = document.createElement('a');
-          pageLink.href = data.status_url;
-          pageLink.textContent = 'View live results';
-          pageStatus.appendChild(pageLink);
-        }
-      }
-      window.setTimeout(function () {
-        const modal = window.bootstrap && window.bootstrap.Modal.getInstance(document.getElementById('fetchMissingRemidioModal'));
-        if (modal) modal.hide();
-      }, 800);
+      if (!response.ok || payload.success === false) throw new Error(payload.message || payload.error || 'Could not create sync job.');
+      form.dataset.progressUrl = payload.data.progress_url;
+      form.querySelector('[data-source-sync-progress]').classList.remove('d-none');
+      modalStatus.textContent = 'Sync queued. You can close this dialog while the job runs.';
+      pollSourceSync(form, form.dataset.progressUrl);
     } catch (error) {
       submit.disabled = false;
-      modalStatus.textContent = error.message || 'Could not create recovery job.';
+      modalStatus.textContent = error.message || 'Could not create sync job.';
       modalStatus.className = 'small mt-2 text-danger';
     }
   });

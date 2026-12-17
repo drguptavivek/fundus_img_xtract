@@ -626,6 +626,37 @@ def test_routing_profile_sync_fetches_and_saves_scoped_encounter_set(db_session,
     assert image.camera_id == core_test_data["camera"].id
     assert (tmp_path / image.folder_rel / image.original_filename).exists()
 
+    class CorrectedClient(FakeRemidioClient):
+        def get_exams_by_date(self, **kwargs):
+            original = super().get_exams_by_date(**{**kwargs, "include_file_paths": True})
+            row = original["data"][0]
+            row["patientDetails"].update({"mrn": "MRN-2", "firstName": "Corrected"})
+            row["images"]["pristineImages"]["STANDARD"].append({
+                "id": 6396051191758849, "deviceType": "PRISTINE", "path": "https://files.example.test/image-2.jpg",
+            })
+            original["data"].append({
+                "patientDetails": {"mrn": "UNLINKED"},
+                "examDetails": {**row["examDetails"], "id": 4613839312125953},
+            })
+            return original
+
+    monkeypatch.setattr(service, "RemidioClient", CorrectedClient)
+    request = {
+        "routing_profile_id": routing_profile.id, "start_date": "2026-04-01",
+        "end_date": "2026-04-30", "route_ids": [route.id],
+    }
+    encounter = image.patient_encounter
+    files = service._run_routing_profile_sync_payload({**request, "mode": "update_existing_files"})
+    assert files["groups"][0]["ingest"]["summary"]["images_downloaded"] == 1
+    assert encounter.patient_id == "MRN-1"
+    metadata = service._run_routing_profile_sync_payload({**request, "mode": "update_existing_metadata"})
+    assert metadata["groups"][0]["ingest"] is None
+    assert metadata["groups"][0]["pull"]["summary"]["mrns_changed"] == 1
+    assert encounter.patient_id == "MRN-2"
+    assert encounter.name == "Corrected"
+    assert db_session.query(RemidioExam).filter_by(remidio_connection_id=connection.id).count() == 1
+    assert db_session.query(PatientEncounters).filter_by(project_id=project.id).count() == 1
+
 
 def test_routing_profile_worker_reauthorizes_actor_and_exact_lineage(
     db_session,

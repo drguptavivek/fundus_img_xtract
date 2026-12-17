@@ -25,6 +25,10 @@
 {% block extra_styles %}
 {{ super() }}
 <style>
+  #fetchMissingRemidioModal {
+    --bs-modal-zindex: 1080;
+  }
+
   .encounter-attachments-list {
     max-height: 34rem;
     overflow-y: auto;
@@ -42,5 +46,5 @@
 <script src="{{ url_for('static', filename='js/photoswipe.umd.min.js') }}?v={{ v }}"></script>
 <script src="{{ url_for('static', filename='js/photoswipe-lightbox.umd.min.js') }}?v={{ v }}"></script>
 <script src="{{ url_for('static', filename='js/pswp-init.js') }}?v={{ v }}"></script>
-<script src="{{ url_for('static', filename='js/encounter-set-browser.js') }}?v={{ v }}-sampling-progress-3"></script>
+<script src="{{ url_for('static', filename='js/encounter-set-browser.js') }}?v={{ v }}-remidio-actions-1"></script>
 {% endblock %}

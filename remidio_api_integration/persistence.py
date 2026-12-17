@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from auth.utils import utcnow
-from models import RemidioExam, RemidioImage, RemidioReport, RemidioSite
+from models import PatientEncounters, RemidioExam, RemidioImage, RemidioReport, RemidioSite, SensitiveOperationAudit
 
+from .mapper import map_exam_payload
+from .models import RemidioApiExamEncounter
 from .schemas import RemidioExamPayload, UpsertSummary
 
 
@@ -38,7 +41,14 @@ def upsert_sites(db: Session, *, connection_id: int, sites: list[dict]) -> list[
     return rows
 
 
-def upsert_exam_payloads(db: Session, *, connection_id: int, payloads: list[RemidioExamPayload]) -> UpsertSummary:
+def upsert_exam_payloads(
+    db: Session,
+    *,
+    connection_id: int,
+    payloads: list[RemidioExamPayload],
+    encounter_id: int | None = None,
+    actor_user_id: int | None = None,
+) -> UpsertSummary:
     summary = _MutableSummary(exams_seen=len(payloads))
     site_cache = _site_cache(db, connection_id)
 
@@ -83,82 +93,248 @@ def upsert_exam_payloads(db: Session, *, connection_id: int, payloads: list[Remi
             exam.site_custom_identifier = payload.site_custom_identifier
         if payload.remidio_numeric_site_id:
             exam.remidio_numeric_site_id = payload.remidio_numeric_site_id
+        exam.pull_source = payload.pull_source
         exam.remidio_patient_id = payload.remidio_patient_id
-        exam.remidio_patient_mrn = payload.remidio_patient_mrn
+        mrn = (payload.remidio_patient_mrn or "").strip()
+        if mrn:
+            exam.remidio_patient_mrn = mrn
+            if created_id is None:
+                encounter_ids = {encounter_id} if encounter_id is not None else None
+                _sync_linked_encounter_mrn(
+                    db, exam, mrn, encounter_ids=encounter_ids, actor_user_id=actor_user_id,
+                    pull_source=payload.pull_source,
+                )
         exam.exam_local_id = payload.exam_local_id
         exam.exam_custom_id = payload.exam_custom_id
         exam.device_types = payload.device_types
         exam.exam_state = payload.exam_state
         exam.exam_date_ms = payload.exam_date_ms
         exam.exam_date = payload.exam_date
-        exam.pull_source = payload.pull_source
         exam.raw_json = payload.raw_json
         exam.pulled_at = utcnow()
         exam.updated_at = utcnow()
         db.flush()
 
-        for image_payload in payload.images:
-            summary.images_seen += 1
-            image = (
-                db.query(RemidioImage)
-                .filter(
-                    RemidioImage.remidio_exam_id == exam.id,
-                    RemidioImage.remidio_image_id == image_payload.remidio_image_id,
-                )
-                .one_or_none()
-            )
-            if image is None:
-                summary.images_created += 1
-                image = RemidioImage(
-                    remidio_exam_id=exam.id,
-                    remidio_image_id=image_payload.remidio_image_id,
-                )
-                db.add(image)
-            else:
-                summary.images_updated += 1
-            image.device_type = image_payload.device_type
-            image.image_bucket = image_payload.image_bucket
-            image.image_variant = image_payload.image_variant
-            image.laterality = image_payload.laterality
-            image.field = image_payload.field
-            image.quality = image_payload.quality
-            image.width = image_payload.width
-            image.height = image_payload.height
-            image.remidio_path = image_payload.remidio_path
-            image.remidio_thumbnail_path = image_payload.remidio_thumbnail_path
-            image.raw_json = image_payload.raw_json
-            image.updated_at = utcnow()
-
-        for report_payload in payload.reports:
-            summary.reports_seen += 1
-            report = (
-                db.query(RemidioReport)
-                .filter(
-                    RemidioReport.remidio_exam_id == exam.id,
-                    RemidioReport.remidio_report_id == report_payload.remidio_report_id,
-                    RemidioReport.report_type == report_payload.report_type,
-                )
-                .one_or_none()
-            )
-            if report is None:
-                summary.reports_created += 1
-                report = RemidioReport(
-                    remidio_exam_id=exam.id,
-                    remidio_report_id=report_payload.remidio_report_id,
-                    report_type=report_payload.report_type,
-                )
-                db.add(report)
-            else:
-                summary.reports_updated += 1
-            report.report_local_id = report_payload.report_local_id
-            report.generated_date_ms = report_payload.generated_date_ms
-            report.generated_at = report_payload.generated_at
-            report.remidio_path = report_payload.remidio_path
-            report.raw_json = report_payload.raw_json
-            report.updated_at = utcnow()
+        _upsert_exam_assets(db, exam, payload, summary)
 
     db.flush()
     return summary.to_immutable()
+
+
+def _upsert_exam_assets(
+    db: Session, exam: RemidioExam, payload: RemidioExamPayload, summary: _MutableSummary,
+) -> None:
+    for image_payload in payload.images:
+        summary.images_seen += 1
+        image = (
+            db.query(RemidioImage)
+            .filter(
+                RemidioImage.remidio_exam_id == exam.id,
+                RemidioImage.remidio_image_id == image_payload.remidio_image_id,
+            )
+            .one_or_none()
+        )
+        if image is None:
+            summary.images_created += 1
+            image = RemidioImage(
+                remidio_exam_id=exam.id,
+                remidio_image_id=image_payload.remidio_image_id,
+            )
+            db.add(image)
+        else:
+            summary.images_updated += 1
+        image.device_type = image_payload.device_type
+        image.image_bucket = image_payload.image_bucket
+        image.image_variant = image_payload.image_variant
+        image.laterality = image_payload.laterality
+        image.field = image_payload.field
+        image.quality = image_payload.quality
+        image.width = image_payload.width
+        image.height = image_payload.height
+        image.remidio_path = image_payload.remidio_path
+        image.remidio_thumbnail_path = image_payload.remidio_thumbnail_path
+        image.raw_json = image_payload.raw_json
+        image.updated_at = utcnow()
+
+    for report_payload in payload.reports:
+        summary.reports_seen += 1
+        report = (
+            db.query(RemidioReport)
+            .filter(
+                RemidioReport.remidio_exam_id == exam.id,
+                RemidioReport.remidio_report_id == report_payload.remidio_report_id,
+                RemidioReport.report_type == report_payload.report_type,
+            )
+            .one_or_none()
+        )
+        if report is None:
+            summary.reports_created += 1
+            report = RemidioReport(
+                remidio_exam_id=exam.id,
+                remidio_report_id=report_payload.remidio_report_id,
+                report_type=report_payload.report_type,
+            )
+            db.add(report)
+        else:
+            summary.reports_updated += 1
+        report.report_local_id = report_payload.report_local_id
+        report.generated_date_ms = report_payload.generated_date_ms
+        report.generated_at = report_payload.generated_at
+        report.remidio_path = report_payload.remidio_path
+        report.raw_json = report_payload.raw_json
+        report.updated_at = utcnow()
+
+
+def reconcile_existing_exams(
+    db: Session,
+    *,
+    connection_id: int,
+    binding_ids: list[int],
+    payloads: list[RemidioExamPayload],
+    actor_user_id: int | None,
+    dry_run: bool,
+    update_metadata: bool,
+    update_files: bool,
+) -> tuple[dict[str, int], dict[int, set[int]]]:
+    by_exam_id = {payload.remidio_exam_id: payload for payload in payloads}
+    statement = (
+        select(RemidioExam, RemidioApiExamEncounter.patient_encounter_id, RemidioApiExamEncounter.remidio_api_binding_id)
+        .join(RemidioApiExamEncounter, RemidioApiExamEncounter.remidio_exam_id == RemidioExam.id)
+        .where(
+            RemidioExam.remidio_connection_id == connection_id,
+            RemidioExam.remidio_exam_id.in_(by_exam_id),
+            RemidioApiExamEncounter.remidio_api_binding_id.in_(binding_ids),
+        )
+        .order_by(RemidioExam.remidio_exam_id, RemidioApiExamEncounter.patient_encounter_id)
+        .execution_options(populate_existing=True)
+    )
+    if not dry_run:
+        statement = statement.with_for_update(of=RemidioExam)
+    encounters_by_exam: dict[RemidioExam, set[int]] = {}
+    routes_by_exam: dict[int, set[int]] = {}
+    for exam, encounter_id, binding_id in db.execute(statement):
+        encounters_by_exam.setdefault(exam, set()).add(encounter_id)
+        routes_by_exam.setdefault(exam.id, set()).add(binding_id)
+
+    assets = _MutableSummary(exams_seen=len(by_exam_id))
+    changed = 0
+    metadata_updated = 0
+    for exam, encounter_ids in encounters_by_exam.items():
+        payload = by_exam_id[exam.remidio_exam_id]
+        if update_files:
+            if dry_run:
+                assets.images_seen += len(payload.images)
+                assets.reports_seen += len(payload.reports)
+            else:
+                _upsert_exam_assets(db, exam, payload, assets)
+        if not update_metadata:
+            continue
+        mrn = (payload.remidio_patient_mrn or "").strip()
+        if mrn:
+            if not dry_run:
+                exam.remidio_patient_mrn = mrn
+            changed += _sync_linked_encounter_mrn(
+                db, exam, mrn, encounter_ids=encounter_ids, actor_user_id=actor_user_id,
+                pull_source=payload.pull_source, dry_run=dry_run,
+            )
+        if not dry_run:
+            metadata_updated += refresh_linked_tabular_data(db, payload, encounter_ids)
+    summary = assets.to_immutable().as_dict()
+    summary["linked_exams_matched"] = len(encounters_by_exam)
+    if update_metadata:
+        summary["mrns_changed"] = changed
+        if not dry_run:
+            summary["metadata_updated"] = metadata_updated
+    db.flush()
+    return summary, routes_by_exam
+
+
+def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encounter_ids: set[int]) -> int:
+    mapped = map_exam_payload(payload.raw_json, site_custom_identifier=payload.site_custom_identifier)
+    patient_fields = {
+        key: value for key, value in mapped.patient.items()
+        if key in {"patient_name", "patient_dob", "patient_age_yrs", "sex"}
+    }
+    exam_fields = {
+        key: value for key, value in mapped.encounter.items()
+        if key in {"exam_code", "remidio_exam_report_datetime", "exam_state", "medical_history"}
+    }
+    if not patient_fields and not exam_fields:
+        return 0
+    db.flush()
+    encounters = db.scalars(
+        select(PatientEncounters).where(PatientEncounters.id.in_(encounter_ids))
+        .order_by(PatientEncounters.id).with_for_update(of=PatientEncounters)
+        .execution_options(populate_existing=True)
+    )
+    changed = 0
+    for encounter in encounters:
+        metadata = encounter.metadata_json or {}
+        updated = dict(metadata)
+        if patient_fields:
+            updated["patient"] = {**(metadata.get("patient") or {}), **patient_fields}
+        if exam_fields:
+            updated["encounter"] = {**(metadata.get("encounter") or {}), **exam_fields}
+        name = patient_fields.get("patient_name") or encounter.name
+        if updated != metadata or name != encounter.name:
+            encounter.metadata_json = updated
+            encounter.name = name
+            changed += 1
+    return changed
+
+
+def _sync_linked_encounter_mrn(
+    db: Session, exam: RemidioExam, mrn: str, *, encounter_ids: set[int] | None,
+    actor_user_id: int | None, pull_source: str, dry_run: bool = False,
+) -> int:
+    # Compare against the encounter itself: a prior pull may already have
+    # corrected the staging row while leaving the linked encounter stale.
+    routed_ids = select(RemidioApiExamEncounter.patient_encounter_id).where(
+        RemidioApiExamEncounter.remidio_exam_id == exam.id,
+    )
+    patient_metadata = PatientEncounters.metadata_json["patient"]
+    query = (
+        db.query(PatientEncounters)
+        .filter(
+            or_(
+                PatientEncounters.id == exam.patient_encounter_id,
+                PatientEncounters.id.in_(routed_ids),
+            ),
+            or_(
+                PatientEncounters.patient_id != mrn,
+                and_(
+                    func.jsonb_typeof(patient_metadata) == "object",
+                    patient_metadata["hospital_UHID"].astext.is_distinct_from(mrn),
+                ),
+            ),
+        )
+    )
+    if encounter_ids is not None:
+        query = query.filter(PatientEncounters.id.in_(encounter_ids))
+    query = query.order_by(PatientEncounters.id)
+    if dry_run:
+        return query.count()
+    encounters = query.with_for_update(of=PatientEncounters).populate_existing().all()
+    for encounter in encounters:
+        changes = {"patient_id": encounter.patient_id != mrn, "hospital_uhid": False}
+        encounter.patient_id = mrn
+        metadata = encounter.metadata_json or {}
+        patient = metadata.get("patient")
+        if isinstance(patient, dict) and patient.get("hospital_UHID") != mrn:
+            encounter.metadata_json = {**metadata, "patient": {**patient, "hospital_UHID": mrn}}
+            changes["hospital_uhid"] = True
+
+        audit = SensitiveOperationAudit(
+            user_id=actor_user_id, operation_type="remidio_mrn_correction", status="completed",
+        )
+        audit.set_request_details({
+            "remidio_connection_id": exam.remidio_connection_id,
+            "remidio_exam_row_id": exam.id,
+            "pull_source": pull_source,
+        })
+        audit.set_result_details({"patient_encounter_id": encounter.id, "changes": changes})
+        db.add(audit)
+    return len(encounters)
 
 
 def _site_cache(db: Session, connection_id: int) -> dict[str, int]:

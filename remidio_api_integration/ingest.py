@@ -657,6 +657,9 @@ def _create_encounter(
 ) -> PatientEncounters:
     project_profile = binding.project_profile
     default_target_id = _default_image_scheme_id(binding)
+    patient_metadata = mapped_metadata.patient
+    if exam.remidio_patient_mrn:
+        patient_metadata = {**patient_metadata, "hospital_UHID": exam.remidio_patient_mrn}
     encounter = PatientEncounters(
         uuid=str(uuid4()),
         is_set_based=True,
@@ -669,7 +672,7 @@ def _create_encounter(
         upload_profile_id=project_profile.upload_profile_id,
         disease_id=default_target_id,
         metadata_json={
-            "patient": mapped_metadata.patient,
+            "patient": patient_metadata,
             "encounter": mapped_metadata.encounter,
             "remidio_exam_row_id": exam.id,
             "remidio_exam_id": exam.remidio_exam_id,

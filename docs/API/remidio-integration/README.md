@@ -25,6 +25,8 @@ Local Remidio tables use integer primary keys.
 
 Remidio ZIP uploads remain separate. ZIP task defaults are configured on Upload & Grading Profiles with `default_disease_ids` and are not controlled by Remidio API source rules.
 
+Remidio API imports use the saved `patient.patient_name` for the local encounter name whenever available. A generated `Remidio Patient <id>` name is used when the source omits the name. Metadata refreshes use the saved name if a later pull omits it.
+
 ## MRN corrections
 
 A live date-range or latest-patient pull, including scheduled project sync, reconciles a nonblank MRN with the existing encounter links for the same Remidio connection and exam ID. It updates the local MRN and the hospital UHID in patient metadata, where present. The existing encounter, images, reports, and grading associations are reused. Blank MRNs keep the last known value, and dry runs make no changes. To recover a historical correction, sync the exam's original date for its Remidio site.

@@ -20,7 +20,7 @@ from models import (
 )
 from remidio_api_integration.models import ProjectUploadProfileRemidioApiBinding, RemidioApiSourceRule
 from remidio_api_integration.ingest import ingest_staged_files
-from remidio_api_integration.persistence import upsert_exam_payloads
+from remidio_api_integration.persistence import align_saved_encounter_names, refresh_linked_tabular_data, upsert_exam_payloads
 from remidio_api_integration.validation import extract_exam_payloads
 from project_configuration.models import ProjectLabUnit
 from upload_profiles.models import (
@@ -154,6 +154,7 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
         exam_date=datetime(2026, 4, 1, 8, 30, tzinfo=timezone.utc),
         pull_source="test",
         raw_json={
+            "patientDetails": {"firstName": "Remidio", "lastName": "Test"},
             "report": {
                 "id": "report-1",
                 "examId": "exam-1",
@@ -204,6 +205,7 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
     assert image.encounter_set_image_id is not None
     assert report.encounter_set_attachment_id is not None
     encounter = db_session.get(PatientEncounters, exam.patient_encounter_id)
+    assert encounter.name == encounter.metadata_json["patient"]["patient_name"] == "Remidio Test"
     assert encounter.referral_suggestion == "yes"
     assert [context.asset_type for context in client.download_contexts] == ["image", "report"]
     for context in client.download_contexts:
@@ -278,10 +280,20 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
         state="final",
     )
     unrelated = PatientEncounters(
-        name="Unrelated encounter", patient_id="mrn-1", capture_date=encounter.capture_date,
+        name="Remidio Patient unrelated", patient_id="mrn-1", capture_date=encounter.capture_date,
+        metadata_json={"patient": {"patient_name": "Unrelated encounter"}},
     )
     db_session.add_all([task, unrelated])
+    encounter.name = "Remidio Patient patient-1"
     db_session.flush()
+
+    assert align_saved_encounter_names(db_session) == 1
+    assert encounter.name == "Remidio Patient patient-1"
+    assert align_saved_encounter_names(db_session, apply=True) == 1
+    db_session.refresh(encounter)
+    assert encounter.name == "Remidio Test"
+    assert align_saved_encounter_names(db_session, apply=True) == 0
+    assert unrelated.name == "Remidio Patient unrelated"
 
     pull_data = {
         "patientDetails": {"id": "patient-1", "mrn": "mrn-2"},
@@ -290,6 +302,9 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
     payloads = extract_exam_payloads(
         [pull_data], site_custom_identifier="rpc_test", pull_source="getExamsByDate",
     )
+    encounter.name = "Remidio Patient patient-1"
+    assert refresh_linked_tabular_data(db_session, payloads[0], {encounter.id}) == {encounter.id}
+    assert encounter.name == "Remidio Test"
     summary = upsert_exam_payloads(db_session, connection_id=connection.id, payloads=payloads)
     upsert_exam_payloads(db_session, connection_id=connection.id, payloads=payloads)
     assert summary.exams_created == 0

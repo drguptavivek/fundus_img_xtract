@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,33 @@ from models import PatientEncounters, RemidioExam, RemidioImage, RemidioReport, 
 from .mapper import map_exam_payload
 from .models import RemidioApiExamEncounter
 from .schemas import RemidioExamPayload, UpsertSummary
+
+
+def align_saved_encounter_names(db: Session, *, apply: bool = False) -> int:
+    """Replace generated Remidio names with the patient name already saved in JSON."""
+    saved_name = func.nullif(func.btrim(PatientEncounters.metadata_json["patient"]["patient_name"].astext), "")
+    routed = select(RemidioApiExamEncounter.id).where(
+        RemidioApiExamEncounter.patient_encounter_id == PatientEncounters.id,
+    ).exists()
+    legacy = select(RemidioExam.id).where(
+        RemidioExam.patient_encounter_id == PatientEncounters.id,
+    ).exists()
+    candidates = (
+        or_(routed, legacy),
+        PatientEncounters.name.startswith("Remidio Patient "),
+        saved_name.is_not(None),
+        PatientEncounters.name != saved_name,
+    )
+    if not apply:
+        return db.scalar(select(func.count()).select_from(PatientEncounters).where(*candidates))
+    changed_ids = db.scalars(
+        update(PatientEncounters)
+        .where(*candidates)
+        .values(name=saved_name)
+        .returning(PatientEncounters.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    return len(changed_ids.all())
 
 
 def upsert_sites(db: Session, *, connection_id: int, sites: list[dict]) -> list[RemidioSite]:
@@ -259,8 +286,6 @@ def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encoun
         key: value for key, value in mapped.encounter.items()
         if key in {"exam_code", "remidio_exam_report_datetime", "exam_state", "medical_history"}
     }
-    if not patient_fields and not exam_fields:
-        return set()
     db.flush()
     encounters = db.scalars(
         select(PatientEncounters).where(PatientEncounters.id.in_(encounter_ids))
@@ -275,7 +300,9 @@ def refresh_linked_tabular_data(db: Session, payload: RemidioExamPayload, encoun
             updated["patient"] = {**(metadata.get("patient") or {}), **patient_fields}
         if exam_fields:
             updated["encounter"] = {**(metadata.get("encounter") or {}), **exam_fields}
-        name = patient_fields.get("patient_name") or encounter.name
+        patient = updated.get("patient")
+        saved_name = patient.get("patient_name") if isinstance(patient, dict) else None
+        name = saved_name.strip() if isinstance(saved_name, str) and saved_name.strip() else encounter.name
         if updated != metadata or name != encounter.name:
             encounter.metadata_json = updated
             encounter.name = name

@@ -663,7 +663,7 @@ def _create_encounter(
     encounter = PatientEncounters(
         uuid=str(uuid4()),
         is_set_based=True,
-        name=_encounter_patient_name(exam),
+        name=patient_metadata.get("patient_name") or _fallback_encounter_name(exam),
         patient_id=exam.remidio_patient_mrn or exam.remidio_patient_id or f"remidio-{exam.remidio_exam_id}",
         capture_date=_capture_date_string(exam),
         capture_date_dt=_capture_date(exam),
@@ -846,7 +846,7 @@ def _capture_date_string(exam: RemidioExam) -> str:
     return exam.exam_date.date().isoformat()
 
 
-def _encounter_patient_name(exam: RemidioExam) -> str:
+def _fallback_encounter_name(exam: RemidioExam) -> str:
     identifier = exam.remidio_patient_id or exam.remidio_patient_mrn or exam.remidio_exam_id
     return f"Remidio Patient {identifier}"
 

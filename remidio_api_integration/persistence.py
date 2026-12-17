@@ -316,11 +316,13 @@ def _sync_linked_encounter_mrn(
         return query.count()
     encounters = query.with_for_update(of=PatientEncounters).populate_existing().all()
     for encounter in encounters:
-        changes = {"patient_id": encounter.patient_id != mrn, "hospital_uhid": False}
+        old_mrn = encounter.patient_id
+        changes = {"patient_id": old_mrn != mrn, "hospital_uhid": False}
         encounter.patient_id = mrn
         metadata = encounter.metadata_json or {}
         patient = metadata.get("patient")
-        if isinstance(patient, dict) and patient.get("hospital_UHID") != mrn:
+        old_json_uhid = patient.get("hospital_UHID") if isinstance(patient, dict) else None
+        if isinstance(patient, dict) and old_json_uhid != mrn:
             encounter.metadata_json = {**metadata, "patient": {**patient, "hospital_UHID": mrn}}
             changes["hospital_uhid"] = True
 
@@ -332,7 +334,13 @@ def _sync_linked_encounter_mrn(
             "remidio_exam_row_id": exam.id,
             "pull_source": pull_source,
         })
-        audit.set_result_details({"patient_encounter_id": encounter.id, "changes": changes})
+        audit.set_result_details({
+            "patient_encounter_id": encounter.id,
+            "old_mrn": old_mrn,
+            "new_mrn": mrn,
+            "old_json_uhid": old_json_uhid,
+            "changes": changes,
+        })
         db.add(audit)
     return len(encounters)
 

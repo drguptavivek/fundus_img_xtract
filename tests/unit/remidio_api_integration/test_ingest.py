@@ -267,6 +267,10 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
     verified_at = datetime(2026, 4, 2, 9, tzinfo=timezone.utc)
     encounter.encounter_verified_status = "verified"
     encounter.encounter_verified_at = verified_at
+    encounter.metadata_json = {
+        **encounter.metadata_json,
+        "patient": {**encounter.metadata_json["patient"], "hospital_UHID": "previous-json-mrn"},
+    }
     task = GradingTask(
         encounter_set_image_id=encounter_image.id,
         disease_id=core_test_data["dr"].id,
@@ -310,5 +314,8 @@ def test_ingest_staged_files_creates_encounter_set_image_pdf_and_targets(db_sess
     }
     assert audit.get_result_details() == {
         "patient_encounter_id": encounter.id,
+        "old_mrn": "mrn-1",
+        "new_mrn": "mrn-2",
+        "old_json_uhid": "previous-json-mrn",
         "changes": {"patient_id": True, "hospital_uhid": True},
     }

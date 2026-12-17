@@ -29,7 +29,7 @@ Remidio ZIP uploads remain separate. ZIP task defaults are configured on Upload 
 
 A live date-range or latest-patient pull, including scheduled project sync, reconciles a nonblank MRN with the existing encounter links for the same Remidio connection and exam ID. It updates the local MRN and the hospital UHID in patient metadata, where present. The existing encounter, images, reports, and grading associations are reused. Blank MRNs keep the last known value, and dry runs make no changes. To recover a historical correction, sync the exam's original date for its Remidio site.
 
-Each changed encounter creates a `remidio_mrn_correction` entry under Admin → Sensitive Operations. The entry records the source, encounter ID, and fields changed. MRN values are omitted.
+Each changed encounter creates a `remidio_mrn_correction` entry under Admin → Sensitive Operations. Its details record the source, encounter ID, fields changed, old and new MRNs, and the previous JSON UHID.
 
 In **Remidio API Sync → Historical Sync**, choose **Update metadata**, **Update files**, or **Update full** for an inclusive date range. The same actions are available on `POST /api/remidio/projects/{project_id}/sync` using the mode values in the [EncounterSet source sync contract](../encounter-source-sync/README.md). The existing project sync authorization and lab-unit scope apply. These actions check only exams already linked to the selected routes. Use `dry_run: true` to preview MRN changes or asset counts. Job details show the results per route and date.
 

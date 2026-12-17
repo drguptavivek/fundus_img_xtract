@@ -9,7 +9,7 @@ The EncounterSet Browser actions menu can sync the selected day or month with th
 | Update full | Applies both updates to linked encounters. |
 | Fetch missing | Runs the source import for the selected period, including exams or sessions that have no local encounter yet. |
 
-Updates use the existing Remidio exam or IIT-K session link. MRN corrections update the local identifier and hospital UHID in encounter JSON. Admins can find corrections in Sensitive Operations under `remidio_mrn_correction` or `iitk_mrn_correction`. Audit entries identify the encounter and source without exposing the MRN. The actions preserve verification records, tasks, and grades.
+Updates use the existing Remidio exam or IIT-K session link. MRN corrections update the local identifier and hospital UHID in encounter JSON. Admins can find the old MRN, new MRN, and previous JSON UHID in the Sensitive Operations audit details under `remidio_mrn_correction` or `iitk_mrn_correction`. The actions preserve verification records, tasks, and grades.
 
 ## Queue a range
 

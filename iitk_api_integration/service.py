@@ -672,7 +672,12 @@ def _persist_session(
                         user_id=actor_user_id, operation_type="iitk_mrn_correction", status="completed",
                     )
                     audit.set_request_details({"config_id": runtime.id, "source_link_id": link.id})
-                    audit.set_result_details({"patient_encounter_id": encounter.id})
+                    audit.set_result_details({
+                        "patient_encounter_id": encounter.id,
+                        "old_mrn": encounter.patient_id,
+                        "new_mrn": mrn,
+                        "old_json_uhid": old_uhid,
+                    })
                     db.add(audit)
                 encounter.name = f"IITK MRN {mrn}"
                 encounter.patient_id = mrn

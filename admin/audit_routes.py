@@ -130,7 +130,7 @@ def sensitive_operation_details(log_id):
         if not log_entry:
             return jsonify({'error': 'Log entry not found'}), 404
             
-        return jsonify({
+        response = jsonify({
             'id': log_entry.id,
             'operation_type': log_entry.operation_type,
             'status': log_entry.status,
@@ -140,3 +140,5 @@ def sensitive_operation_details(log_id):
             'request_details': log_entry.get_request_details(),
             'result_details': log_entry.get_result_details()
         })
+        response.headers["Cache-Control"] = "no-store, private"
+        return response

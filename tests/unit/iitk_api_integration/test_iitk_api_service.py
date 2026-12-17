@@ -79,7 +79,7 @@ def destination(db_session, hospital_name: str, lab_unit_name: str):
     return hospital, lab_unit
 
 
-def test_partial_session_is_created_then_updated_in_place(db_session, core_test_data, app, monkeypatch, tmp_path):
+def test_partial_session_is_created_then_updated_in_place(db_session, core_test_data, admin_user, app, monkeypatch, tmp_path):
     runtime = setup_config(db_session, core_test_data)
     monkeypatch.setattr("iitk_api_integration.service.BASE_DIR", tmp_path)
     monkeypatch.setattr("iitk_api_integration.service.generate_thumbnail", lambda *args: False)
@@ -118,7 +118,17 @@ def test_partial_session_is_created_then_updated_in_place(db_session, core_test_
     assert encounter.encounter_verified_status == "verified"
     assert link.source_metadata_json["upstream_image_inventory_payload"] == unchanged_inventory
     assert db_session.query(EncounterSetImage.id).order_by(EncounterSetImage.id).all() == [(image.id,) for image in images]
-    assert db_session.query(SensitiveOperationAudit).filter_by(operation_type="iitk_mrn_correction").count() == 1
+    audit = db_session.query(SensitiveOperationAudit).filter_by(operation_type="iitk_mrn_correction").one()
+    client = create_authenticated_client(app, admin_user, db_session)
+    detail = client.get(f"/admin/sensitive-operations/{audit.id}")
+    assert detail.status_code == 200
+    assert "no-store" in detail.headers["Cache-Control"]
+    assert detail.get_json()["result_details"] == {
+        "patient_encounter_id": encounter.id,
+        "old_mrn": "MRN-1",
+        "new_mrn": "MRN-2",
+        "old_json_uhid": "MRN-1",
+    }
 
 
 def test_browser_source_sync_reports_iitk_metadata_progress(db_session, core_test_data, admin_user, app, monkeypatch, tmp_path):

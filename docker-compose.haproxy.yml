@@ -1,0 +1,18 @@
+# Optional override for hosts whose upstream must keep dialing port 5001.
+services:
+  web:
+    ports: !reset []
+
+  haproxy:
+    image: haproxy:3.2-alpine@sha256:b3e936bc948e6f0ad5adc6e9871ec3a2b4b5693786340bb2dc41b4d106e98721
+    container_name: fundus-img-xtract-haproxy
+    ports:
+      - "${FLASK_PORT:-5001}:5001"
+    volumes:
+      - ./docker/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:5001/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

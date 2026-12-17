@@ -31,6 +31,19 @@ These populate named volumes so runtime containers don’t build deps at startup
   `requirements-*.txt` files define minimal per-service runtime deps (web/ocr/general/beat).
   This keeps images small by avoiding OCR/ML libs in services that don’t need them.
 
+## Fixed-port cutovers with HAProxy
+
+On hosts where the upstream is fixed to port 5001, [the HAProxy Compose overlay](../../docker-compose.haproxy.yml) publishes that port and leaves Gunicorn on the Compose network. Enable it after the first cutover by using it as the last Compose file, or by extending its HAProxy service and resetting the web ports in the host's local override. Keep the PostgreSQL and Redis services and the upload mounts shared between the old and new app containers. Give each release its own Python dependency volumes and retain the previous volumes until the rollback window closes.
+
+The [HAProxy configuration](../../docker/haproxy.cfg) uses `web` as its primary backend and `fundus-web-next` as its standby. Start the standby on the app network and verify it before switching. The HAProxy Runtime API listens only on loopback inside the proxy container. Use it to check backend health and switch traffic while HAProxy keeps serving on port 5001:
+
+```bash
+docker compose exec -T haproxy sh -c 'printf "show stat\n" | nc -w 3 127.0.0.1 9999'
+docker compose exec -T haproxy sh -c 'printf "set server fundus_web/current state drain\n" | nc -w 3 127.0.0.1 9999'
+```
+
+Once the primary is running the new release and passes health checks, switch it back to `ready` and check that requests reach it before retiring the standby. Keep HAProxy running during worker replacements. Start the replacement workers before giving the old ones a warm shutdown. Stop the old Beat before starting its replacement.
+
 ## 1. Prepare environment variables
 
 1. Copy `deploy.config.env.example` to `deploy.config.env` (non-sensitive runtime config).

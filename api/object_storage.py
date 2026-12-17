@@ -20,6 +20,7 @@ from object_storage.exceptions import (
     StorageNotFoundError,
     StorageValidationError,
 )
+from object_storage.key_rotation import get_encryption_key_status, rotate_signing_pepper
 from object_storage.service import (
     archive_storage_config,
     count_objects_breakdown_for_config,
@@ -343,6 +344,34 @@ def api_archive_storage_config(config_id: int):
                 return _forbidden()
             dto = archive_storage_config(db, config_id, actor_user_id=current_user.id)
         return jsonify({"success": True, "config": _serialize(dto), "message": f"Archived storage configuration '{dto.name}'."})
+    except ObjectStorageError as exc:
+        return _error_response(exc)
+
+
+@api_bp.route("/object-storage/configs/<int:config_id>/rotate-pepper", methods=["POST"])
+@login_required
+def api_rotate_storage_config_pepper(config_id: int):
+    try:
+        with transaction_scope() as db:
+            if not _can_manage_config(db, config_id):
+                return _forbidden()
+            result = rotate_signing_pepper(db, config_id, actor_user_id=current_user.id, auto=False)
+        return jsonify({
+            "success": True,
+            "rotation": _serialize(result),
+            "message": f"URL signing pepper rotated (previous pepper remains valid for {result.grace_period_hours}h).",
+        })
+    except ObjectStorageError as exc:
+        return _error_response(exc)
+
+
+@api_bp.route("/object-storage/encryption/status", methods=["GET"])
+@roles_required("admin")
+def api_object_storage_encryption_status():
+    try:
+        with get_db_session() as db:
+            status = get_encryption_key_status(db)
+        return jsonify({"success": True, "encryption": _serialize(status)})
     except ObjectStorageError as exc:
         return _error_response(exc)
 

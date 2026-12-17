@@ -1,331 +1,70 @@
-# S3 Storage System
+# Cloud Object Storage System (Global & Project-Scoped)
 
 ## Overview
 
-The fundus imaging platform supports **multi-tenant S3-compatible storage** with automatic fallback to local filesystem. Each hospital can configure its own S3 bucket, and files are automatically routed to the appropriate backend.
+Fundus Image Manager uses a **local-first + async cloud mirror** object storage architecture implemented in the cohesive [`object_storage/`](../../object_storage/) package.
 
-## Architecture
+- **Local durability:** Every image, thumbnail, attachment, and split PDF report is written to local disk first and retained locally (no automatic local eviction).
+- **Global + Project-Scoped buckets:**
+  - **Global configs (`scope='global'`)** are managed by system `admin` users; at most one active config is marked `is_default_global = TRUE` (enforced by a PostgreSQL partial unique index). It serves non-project media, S3-only Post-Quantum encrypted database backups, and all projects without an explicit override.
+  - **Project configs (`scope='project'`)** belong to one `project_id` and may be created/managed by system `admin` or a project-wide `project_admin`.
+  - **Forward-only project bindings (`project_storage_configs` + `project_storage_config_events`)**: changing a project's storage binding routes new objects from that timestamp onward without migrating historical objects. Every media/report row pins its own `s3_config_id` at first sync and remains readable indefinitely even if that config is later deactivated or archived (`is_readable = TRUE`).
+- **Multi-provider S3 compatibility:** Works with Google Cloud Storage (HMAC), AWS S3, Cloudflare R2, Hetzner Object Storage, Backblaze B2, DigitalOcean Spaces, MinIO, and other S3v4 endpoints (`request_checksum_calculation="when_required"`, `response_checksum_validation="when_required"`, single `DeleteObject` calls, never hardcoding `ServerSideEncryption='AES256'`).
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                     Storage Abstraction                         │
-│                                                                 │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐            │
-│  │ Encounter   │  │  Direct     │  │ Encounter   │            │
-│  │ File        │  │  Upload     │  │ Set Image   │            │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘            │
-│         │                │                │                     │
-│         └────────────────┴────────────────┘                    │
-│                          │                                     │
-│                          ▼                                     │
-│                   ┌─────────────┐                              │
-│                   │ Storage     │                              │
-│                   │ Router      │                              │
-│                   └──────┬──────┘                              │
-│                          │                                     │
-│            ┌─────────────┴─────────────┐                       │
-│            ▼                           ▼                       │
-│   ┌──────────────┐          ┌──────────────┐                  │
-│   │  S3 Config   │          │   Local      │                  │
-│   │  (Hospital)  │          │  Storage     │                  │
-│   └──────────────┘          └──────────────┘                  │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+## Deep Package Structure (`object_storage/`)
 
-## Data Models
+| Module | Responsibility |
+|--------|----------------|
+| `object_storage/models.py` | `ProjectStorageConfig` & append-only `ProjectStorageConfigEvent` ORM models |
+| `object_storage/dto.py` | Frozen typed DTOs (`StorageConfigDTO`, `ProjectStorageBindingDTO`, `EffectiveObjectDTO`, `ConnectionProbeResultDTO`, `EncryptionKeyStatusDTO`, `MasterKeyRotationResultDTO`, `PepperRotationResultDTO`, PQC backup DTOs) |
+| `object_storage/exceptions.py` | Typed domain exceptions (`StorageValidationError`, `StorageEncryptionError`, `StorageConfigError`, `StorageInactiveBindingError`, `StorageNotFoundError`, `StorageClientError`, `BackupEncryptionError`) |
+| `object_storage/encryption.py` | `v2:<kid>:` HKDF-SHA256 + NaCl SecretBox encryption with field purpose binding, multi-key ring (`S3_ENCRYPTION_PREVIOUS_KEYS`), and legacy `v1:` read compatibility |
+| `object_storage/key_rotation.py` | Zero-downtime master key re-encryption (`rotate_master_key_secrets`), keyring inspection (`get_encryption_key_status`), and `v2:` URL signing pepper rotation (`rotate_signing_pepper`) |
+| `object_storage/validation.py` | Provider defaults, bucket/region/prefix validation, and SSRF IP/DNS blocking |
+| `object_storage/client.py` | Cached boto3 S3 client (`(config_id, credentials_version)`), time-bucketed presigned URLs, 16 MiB multipart uploads, and live 5-step connection probe |
+| `object_storage/resolver.py` | `resolve_write_config()` (INV-5 fail-closed), `resolve_read_config()` (INV-3 `is_readable`), `effective_object()` (INV-2 edited-key guard), `build_generation_key()`, and cached CSP origins |
+| `object_storage/service.py` | CRUD, 8-model object counts, storage identity immutability (`identity_locked`), atomic default-global promotion, archiving, project bindings, and sync stats/retries |
+| `object_storage/sync_service.py` | Transactional outbox (`enqueue_sync`, `enqueue_delete`, `enqueue_delete_for_row`, `cancel_pending_uploads_for_row`), generation-fenced worker upload with INV-1 EXIF strip & orphan cleanup, outbox sweeper, and 8-model backfill |
+| `object_storage/delivery.py` | Unified HTTP 307 presigned redirect delivery (`try_presigned_redirect`, `should_force_local_delivery`) supporting `?source=local` and mobile `X-Media-Delivery: redirect` |
+| `object_storage/backup_sync.py` | Fail-closed S3-only Post-Quantum (`age >= 1.3.1` ML-KEM-768 + X25519) encrypted database backup pipeline |
 
-### S3Config
+## Covered Models (All 8 Media & Report Types)
 
-```python
-class S3Config(Base):
-    """
-    Multi-Tenant S3-Compatible Storage Configuration
+| `file_type` | ORM Model | Variants Synced |
+|-------------|-----------|-----------------|
+| `encounter_set_image` | `EncounterSetImage` | `original`, `edited`, `thumbnail`, `edited_thumbnail` |
+| `encounter_set_attachment` | `EncounterSetAttachment` | `original` |
+| `direct_upload` | `DirectImageUpload` | `original`, `edited`, `thumbnail`, `edited_thumbnail` |
+| `encounter_file` | `EncounterFile` | `original`, `thumbnail` |
+| `encounter_file_pdf` | `EncounterFilePDF` | `original` |
+| `dr_report` | `DiabeticRetinopathyReport` | `original` (split DR PDF) |
+| `glaucoma_report` | `GlaucomaReport` | `original` (split Glaucoma PDF) |
+| `amd_report` | `AMDReport` | `original` (split AMD PDF) |
 
-    Each hospital can have its own S3-compatible bucket configuration.
-    """
-    __tablename__ = "s3_configs"
+Reserved namespace: `<key_prefix>/backups/` (PQC `.age` database backups) and `<key_prefix>/analytics/` (future DuckDB exports).
 
-    # Hospital scoping (one active config per hospital)
-    hospital_id: Mapped[int]  # FK → hospitals.id
+## Core Safety Invariants (INV-1 through INV-6)
 
-    # Provider selection
-    provider: Mapped[str]  # 'r2', 'hetzner', 'aws', 'gcp', 'azure', 'minio', 'other'
+1. **INV-1 (Zero EXIF PII in Cloud):** Worker runs lossless `strip_exif_data()` on every image before uploading.
+2. **INV-2 (Zero Unedited PII Leak):** `effective_object()` never falls back to an unedited cloud key when `edited_filename` exists locally without a synced `s3_object_key_edited` / `s3_object_key_edited_thumbnail`.
+3. **INV-3 (Historical Readability):** `resolve_read_config()` checks `is_readable` (never `is_active`), and archiving a referenced config preserves `is_readable = TRUE`.
+4. **INV-4 (Immutable Generation Keys & Clean Races):** Keys use `.g<generation>` suffixes (`<rel_dir>/<stem>.g<gen><ext>`). Worker publishes conditionally on `WHERE id = :id AND s3_sync_generation = :target_generation` and immediately deletes any uploaded key that loses a race.
+5. **INV-5 (Fail-Closed Explicit Project Bindings):** If a project explicitly binds an inactive/archived config, `resolve_write_config()` raises `StorageInactiveBindingError` and records a visible `failed` outbox row instead of silently falling back to Global Default.
+6. **INV-6 (Zero Plaintext Cloud Backups):** Cloud database backups are always PQC-encrypted with `age >= 1.3.1` (`age1pq1...`, pinned via `BACKUP_PQC_EXPECTED_FINGERPRINTS`, verified `mlkem768x25519` header); local `0700` `.tar.gz` bundles remain untouched.
 
-    # S3-compatible storage details
-    name: Mapped[str]              # Display name
-    bucket_name: Mapped[str]       # Bucket name
-    region: Mapped[str]            # AWS region or equivalent
-    endpoint_url: Mapped[str]      # Custom endpoint (for non-AWS)
+## Lifecycle Semantics
 
-    # S3 addressing style
-    addressing_style: Mapped[str]  # 'virtual', 'path', or 'auto'
-
-    # Encrypted credentials
-    access_key_encrypted: Mapped[str]
-    secret_key_encrypted: Mapped[str]
-
-    # URL signing for secure media access
-    url_signing_pepper: Mapped[str]
-
-    # Rotation policy
-    credential_rotation_enabled: Mapped[bool]
-    rotate_after_days: Mapped[int]
-    last_rotation_at: Mapped[datetime]
-    next_rotation_at: Mapped[datetime]
-
-    # Fallback behavior
-    fallback_policy: Mapped[str]  # Schema compatibility only; always local-first
-
-    # Lifecycle
-    is_active: Mapped[bool]
-    created_at: Mapped[datetime]
-```
-
-**Key Constraints:**
-- One active config per hospital (`unique(hospital_id, is_active)` where `is_active=True`)
-- Credentials encrypted with hospital-specific PyNaCl keys
-- Local fallback is fixed system behavior and has no administrative mutation control
-
-### S3SyncStatus
-
-```python
-class S3SyncStatus(Base):
-    """
-    S3 Sync Status Tracking
-
-    Tracks synchronization status of files to S3 storage.
-    """
-    __tablename__ = 's3_sync_status'
-
-    # File reference (polymorphic)
-    file_type: Mapped[str]  # 'encounter_file', 'encounter_file_pdf', 'direct_upload', 'encounter_set_image'
-    file_id: Mapped[int]    # ID of the file record
-
-    # S3 config reference
-    s3_config_id: Mapped[int]  # FK → s3_configs.id
-
-    # Sync status
-    status: Mapped[str]  # 'pending', 'in_progress', 'success', 'failed'
-
-    # Variant tracking (for multiple files per record)
-    variant: Mapped[str]  # 'original', 'thumbnail', 'edited', 'edited_thumbnail'
-
-    # Retry tracking
-    attempt_count: Mapped[int]
-    last_attempt_at: Mapped[datetime]
-    last_error: Mapped[str]
-
-    # Timestamps
-    synced_at: Mapped[datetime]
-    created_at: Mapped[datetime]
-    updated_at: Mapped[datetime]
-```
-
-### File Model S3 Fields
-
-All file models include nullable S3 fields:
-
-```python
-# Example: EncounterFile
-hospital_id: Mapped[int | None]              # FK → hospitals.id
-s3_config_id: Mapped[int | None]            # FK → s3_configs.id
-s3_object_key: Mapped[str | None]           # Original file S3 key
-s3_object_key_edited: Mapped[str | None]    # Edited version S3 key
-s3_object_key_thumbnail: Mapped[str | None] # Thumbnail S3 key
-```
-
-**Storage Semantics:**
-- `s3_config_id IS NULL` → File stored locally
-- `s3_config_id IS NOT NULL` → File stored in S3
-
-## Storage Backends
-
-### LocalStorageBackend
-
-```python
-class LocalStorageBackend(StorageBackend):
-    """
-    Local filesystem storage with security controls.
-    """
-    def __init__(self, base_dir: Path)
-    def save(file, filename, prefix) → StorageResult
-    def get(object_key) → BinaryIO
-    def delete(object_key) → bool
-    def exists(object_key) → bool
-```
-
-**Security Features:**
-- `secure_filename()` to prevent path traversal
-- Directory permissions: `0o755`
-- Symlink attack prevention
-
-### S3StorageBackend
-
-```python
-class S3StorageBackend(StorageBackend):
-    """
-    S3 cloud storage with comprehensive error handling.
-    """
-    def __init__(self, s3_config)
-    def save(file, filename, prefix) → StorageResult
-    def get(object_key) → BinaryIO
-    def get_presigned_url(object_key, expires) → str
-    def delete(object_key) → bool
-    def exists(object_key) → bool
-```
-
-**Features:**
-- Connection pooling (max 50 connections)
-- Adaptive retry logic (3 attempts)
-- Server-side encryption (`AES256`)
-- Input validation for all S3 parameters
-
-### StorageRouter
-
-```python
-class StorageRouter:
-    """
-    Routes storage operations to appropriate backend.
-    """
-    @staticmethod
-    def get_backend(s3_config_id=None, local_base_dir=None) → StorageBackend
-```
-
-**Routing Logic:**
-1. If `s3_config_id` provided → use that S3 backend
-2. Else if hospital has active S3 config → use S3 backend
-3. Else → use local backend
-
-## Upload Flow
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  1. File Upload Request                                         │
-│     ├─ User uploads file                                       │
-│     ├─ Hospital determined from user context                   │
-│     └─ File content received                                   │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│  2. Get Active S3 Config                                        │
-│     ┌─────────────────────────────────────────────────────┐     │
-│     │ s3_config = get_active_s3_config(hospital_id)       │     │
-│     │ if s3_config:                                        │     │
-│     │     return S3StorageBackend(s3_config)               │     │
-│     │ else:                                                │     │
-│     │     return LocalStorageBackend(base_dir)             │     │
-│     └─────────────────────────────────────────────────────┘     │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│  3. Create Sync Status Record                                  │
-│     ┌─────────────────────────────────────────────────────┐     │
-│     │ S3SyncStatus(                                       │     │
-│     │   file_type='encounter_file',                      │     │
-│     │   file_id=file.id,                                 │     │
-│     │   s3_config_id=s3_config.id if s3 else None,       │     │
-│     │   variant='original',                              │     │
-│     │   status='pending'                                 │     │
-│     │ )                                                   │     │
-│     └─────────────────────────────────────────────────────┘     │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│  4. Upload to Backend                                          │
-│     ┌─────────────────────────────────────────────────────┐     │
-│     │ S3: save() → s3_object_key stored                   │     │
-│     │ Local: save() → local path stored                   │     │
-│     │                                                       │     │
-│     │ On S3 success:                                       │     │
-│     │   status='success', synced_at=now()                 │     │
-│     │                                                       │     │
-│     │ On S3 failure (local-first):                         │     │
-│     │   Fallback to local storage                          │     │
-│     │   status='failed', last_error logged                │     │
-│     └─────────────────────────────────────────────────────┘     │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Local-First Policy
-
-**Behavior:** When S3 upload fails, files are automatically saved to local storage.
-
-```python
-def upload_with_fallback(file_content, filename, hospital_id):
-    s3_config = get_active_s3_config(hospital_id)
-
-    if s3_config:
-        try:
-            object_key = upload_file_to_s3(s3_config, ...)
-            return ("s3", object_key)
-        except Exception as e:
-            # Fall back to local (local-first policy)
-            logger.warning("S3 upload failed, using local storage")
-
-    # Save to local filesystem
-    local_path = save_locally(file_content, filename)
-    return ("local", local_path)
-```
-
-**Benefits:**
-- High availability (uploads never fail)
-- Graceful degradation during S3 outages
-- No data loss
-
-## S3 Object Key Structure
-
-### Key Generation
-
-```python
-def s3_key_from_rel_path(local_rel_path: str) -> str:
-    """
-    Convert local relative path to S3 object key.
-
-    Examples:
-    "files/direct_uploads/uuid/image.jpg" → "files/direct_uploads/uuid/image.jpg"
-    """
-    return local_rel_path
-```
-
-### Global Prefix
-
-Optional global prefix applied to all S3 keys:
-
-```python
-def apply_global_prefix(key: str) -> str:
-    """
-    Apply global prefix if configured.
-
-    Example with prefix="prod/":
-    "files/uploads/img.jpg" → "prod/files/uploads/img.jpg"
-    """
-```
-
-### File Variants
-
-Each file may have multiple S3 keys:
-
-| Variant | S3 Key Field | Description |
-|---------|--------------|-------------|
-| `original` | `s3_object_key` | Original uploaded file |
-| `edited` | `s3_object_key_edited` | PII-masked version |
-| `thumbnail` | `s3_object_key_thumbnail` | Thumbnail for UI |
-
-## Supported Providers
-
-| Provider | `provider` Value | Endpoint URL Example |
-|----------|-----------------|---------------------|
-| AWS S3 | `aws` | `https://s3.amazonaws.com` |
-| Cloudflare R2 | `r2` | `https://<account>.r2.cloudflarestorage.com` |
-| Hetzner | `hetzner` | `https://<region>.your-objectstorage.com` |
-| Google Cloud | `gcp` | `https://storage.googleapis.com` |
-| Azure | `azure` | `https://<account>.blob.core.windows.net` |
-| MinIO | `minio` | `http://localhost:9000` |
-| Other S3-compatible | `other` | Custom endpoint |
+- **Refreshes / Overwrites (`image_repull`, IITK `update_files`/rename):** Bump `s3_sync_generation`, upload new `.g<gen>` object, conditionally publish, and asynchronously delete the superseded key.
+- **Edits & Restores:** Saving an edit clears `s3_object_key_edited*` + bumps generation; restoring original clears & deletes `s3_object_key_edited*` and re-syncs the regenerated original thumbnail.
+- **Restorable EncounterSet Exclusion:** Retains already-uploaded cloud objects in place (no quarantine move/delete), cancels pending upload outbox rows, and re-enqueues unsynced variants on restore.
+- **Project Migration (`remidio_encounter_migration`):** Retains objects pinned to their original bucket (no cross-bucket copy).
+- **Hard Deletes:** Enqueue durable `operation='delete'` outbox rows inside the same DB transaction before deleting source rows.
 
 ## Related Documentation
 
-- [S3 Administration](../10-ADMIN/S3_administration.md) - Configuration and management
-- [S3 Sync Tracking](../16-NewFeature/S3/S3_sync_tracking.md) - Sync status and monitoring
-- [Security](../09-Security/S3_security.md) - Encryption and access control
+- [Cloud Object Storage Security & Key Rotation](../09-Security/S3_security.md)
+- [Cloud Object Storage Administration](../10-ADMIN/S3_administration.md)
+- [Cloud Object Storage Sync Outbox & Tracking](../16-NewFeature/S3/S3_sync_tracking.md)
+- [Cloud Object Storage Setup Guide](../user-guide/s3-storage-setup.md)
+- [Post-Quantum (PQC) Cloud Backups & Cold Restore](../10-DEVELOP/PQC_Cloud_Backups_and_Cold_Restore.md)
+- [Cloud Object Storage REST API](../API/object-storage/README.md)

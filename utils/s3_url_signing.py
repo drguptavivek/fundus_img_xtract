@@ -36,7 +36,9 @@ from typing import Literal
 
 from db_transaction_manager import get_db_session
 from auth.utils import utcnow
-from utils.s3_encryption_nacl import encrypt_secret, decrypt_secret
+from object_storage.encryption import decrypt_storage_secret
+from object_storage.key_rotation import rotate_signing_pepper
+from object_storage.resolver import get_default_global_config
 from utils.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger('security.s3_url_signing')
@@ -48,6 +50,17 @@ DEFAULT_EXPIRES_IN = 300  # 5 minutes in seconds
 MIN_EXPIRES_IN = 60     # 1 minute minimum
 MAX_EXPIRES_IN = 3600    # 1 hour maximum
 GRACE_PERIOD_HOURS = 24  # Pepper rotation grace period
+
+
+def _resolve_signing_config(db, hospital_id: int | None):
+    """Resolve active signing config for legacy hospital_id, falling back to Default Global."""
+    from models import S3Config
+
+    if hospital_id is not None:
+        cfg = db.query(S3Config).filter_by(hospital_id=hospital_id, is_active=True).first()
+        if cfg is not None:
+            return cfg
+    return get_default_global_config(db)
 
 
 def generate_media_token(
@@ -86,20 +99,19 @@ def generate_media_token(
             f"got {expires_in}"
         )
 
-    # Get hospital's active S3 config
+    # Get active S3 config (legacy hospital or Default Global)
     with get_db_session() as db:
-        from models import S3Config
-
-        s3_config = db.query(S3Config).filter_by(
-            hospital_id=hospital_id,
-            is_active=True
-        ).first()
+        s3_config = _resolve_signing_config(db, hospital_id)
 
         if not s3_config:
             raise ValueError(f"No active S3 config for hospital {hospital_id}")
 
-        # Decrypt pepper
-        pepper = decrypt_secret(s3_config.url_signing_pepper, hospital_id)
+        # Decrypt pepper (supports both v2:<kid>: and legacy v1:)
+        pepper = decrypt_storage_secret(
+            s3_config.url_signing_pepper,
+            purpose="url_signing_pepper",
+            legacy_hospital_id=s3_config.hospital_id,
+        )
 
         # Generate token
         expires = int(datetime.now(tz=timezone.utc).timestamp()) + expires_in
@@ -164,14 +176,9 @@ def validate_media_token(
         )
         return False
 
-    # Get hospital's active S3 config
+    # Get active S3 config (legacy hospital or Default Global)
     with get_db_session() as db:
-        from models import S3Config
-
-        s3_config = db.query(S3Config).filter_by(
-            hospital_id=hospital_id,
-            is_active=True
-        ).first()
+        s3_config = _resolve_signing_config(db, hospital_id)
 
         if not s3_config:
             audit_logger.error(
@@ -184,7 +191,11 @@ def validate_media_token(
 
         # Decrypt current pepper
         try:
-            current_pepper = decrypt_secret(s3_config.url_signing_pepper, hospital_id)
+            current_pepper = decrypt_storage_secret(
+                s3_config.url_signing_pepper,
+                purpose="url_signing_pepper",
+                legacy_hospital_id=s3_config.hospital_id,
+            )
         except Exception as e:
             audit_logger.error(
                 "S3_TOKEN_DECRYPT_PEPPER_FAILED | uuid=%s | hospital_id=%s | error=%s",
@@ -219,9 +230,10 @@ def validate_media_token(
             # Check if we're still within grace period
             if utcnow() - s3_config.pepper_rotated_at < grace_period:
                 try:
-                    previous_pepper = decrypt_secret(
+                    previous_pepper = decrypt_storage_secret(
                         s3_config.url_signing_pepper_previous,
-                        hospital_id
+                        purpose="url_signing_pepper",
+                        legacy_hospital_id=s3_config.hospital_id,
                     )
                     expected_prev = hmac.new(
                         previous_pepper.encode(),
@@ -256,90 +268,29 @@ def validate_media_token(
 
 
 def rotate_pepper(s3_config_id: int, auto: bool = False) -> dict:
-    """
-    Rotate URL signing pepper for an S3 config.
-
-    Rotation process:
-    1. Generate new random 32-byte pepper
-    2. Move current pepper to previous pepper
-    3. Store new pepper encrypted
-    4. Update rotation timestamp
-    5. Keep old pepper valid for 24hr grace period
-
-    Args:
-        s3_config_id: S3 config ID to rotate pepper for
-        auto: True if called by auto-rotation task (affects logging)
-
-    Returns:
-        Dictionary with rotation results:
-        - new_pepper (plaintext, for verification only - don't store!)
-        - previous_pepper_encrypted
-        - pepper_rotated_at
-
-    Raises:
-        ValueError: If S3 config not found
-        ValueError: If S3 config has no pepper yet
-
-    Example:
-        >>> result = rotate_pepper(s3_config_id=1)
-        >>> # S3Config automatically updated in database
-    """
+    """Rotate URL signing pepper for an S3 config (delegates to ``object_storage.key_rotation``)."""
+    from db_transaction_manager import transaction_scope
     from models import S3Config
+    from object_storage.exceptions import StorageNotFoundError
 
-    with get_db_session() as db:
-        s3_config = db.query(S3Config).get(s3_config_id)
-
-        if not s3_config:
+    with transaction_scope() as db:
+        cfg = db.get(S3Config, s3_config_id)
+        if cfg is None:
             raise ValueError(f"S3 config {s3_config_id} not found")
-
-        if not s3_config.url_signing_pepper:
+        if not cfg.url_signing_pepper:
             raise ValueError(f"S3 config {s3_config_id} has no pepper to rotate")
-
-        # Get current pepper (encrypted)
-        current_pepper = decrypt_secret(
-            s3_config.url_signing_pepper,
-            s3_config.hospital_id
-        )
-
-        # Generate new pepper
-        new_pepper = secrets.token_bytes(32)  # 32 random bytes
-        from nacl.encoding import Base64Encoder
-        new_pepper_b64 = Base64Encoder.encode(new_pepper).decode()
-
-        # Encrypt new pepper
-        new_pepper_encrypted = encrypt_secret(
-            new_pepper_b64,
-            s3_config.hospital_id
-        )
-
-        # Move current pepper to previous
-        previous_pepper_encrypted = s3_config.url_signing_pepper
-
-        # Update database
-        s3_config.url_signing_pepper = new_pepper_encrypted
-        s3_config.url_signing_pepper_previous = previous_pepper_encrypted
-        s3_config.pepper_rotated_at = utcnow()
-        s3_config.updated_at = utcnow()
-
-        db.commit()
-
-        log_method = logger.info if auto else audit_logger.info
-        log_method(
-            "S3_PEPPER_ROTATED | s3_config_id=%d | hospital_id=%d | "
-            "auto=%s | previous_pepper_encrypted=%s | pepper_rotated_at=%s",
-            s3_config_id,
-            s3_config.hospital_id,
-            auto,
-            sanitize_log_value(previous_pepper_encrypted[:16] + "..."),
-            s3_config.pepper_rotated_at.isoformat()
-        )
-
+        try:
+            result = rotate_signing_pepper(db, s3_config_id, auto=auto)
+        except StorageNotFoundError as exc:
+            raise ValueError(str(exc)) from exc
+        previous_encrypted = cfg.url_signing_pepper_previous
         return {
-            "s3_config_id": s3_config_id,
-            "hospital_id": s3_config.hospital_id,
-            "new_pepper_b64": new_pepper_b64,  # For verification only - don't store plaintext!
-            "previous_pepper_encrypted": previous_pepper_encrypted,
-            "pepper_rotated_at": s3_config.pepper_rotated_at.isoformat(),
+            "s3_config_id": result.s3_config_id,
+            "scope": result.scope,
+            "project_id": result.project_id,
+            "hospital_id": result.hospital_id,
+            "previous_pepper_encrypted": previous_encrypted,
+            "pepper_rotated_at": result.pepper_rotated_at.isoformat(),
         }
 
 
@@ -404,8 +355,8 @@ def auto_rotate_peppers() -> dict:
     from auth.utils import utcnow
 
     with get_db_session() as db:
-        # Get all configs with auto-rotation enabled
-        configs = db.query(S3Config).filter_by(auto_rotate_pepper=True).all()
+        # Get all non-archived configs with auto-rotation enabled
+        configs = db.query(S3Config).filter_by(auto_rotate_pepper=True, is_archived=False).all()
 
         rotated_count = 0
         failed = []

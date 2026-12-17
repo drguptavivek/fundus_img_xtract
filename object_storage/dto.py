@@ -153,3 +153,40 @@ class CloudBackupBatchResultDTO:
     bucket: str | None = None
     uploaded: tuple[CloudBackupUploadDTO, ...] = ()
     skipped_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class EncryptionKeyStatusDTO:
+    """Non-secret status of the active master encryption keyring and DB ciphertexts."""
+
+    active_key_id: str
+    previous_key_ids: tuple[str, ...]
+    total_configs: int
+    total_secrets: int
+    secrets_by_version: dict[str, int]
+    needs_reencryption_count: int
+
+
+@dataclass(frozen=True)
+class MasterKeyRotationResultDTO:
+    """Summary returned by master key re-encryption (dry-run or applied)."""
+
+    active_key_id: str
+    dry_run: bool
+    configs_scanned: int
+    configs_updated: int
+    secrets_reencrypted: int
+    secrets_already_current: int
+
+
+@dataclass(frozen=True)
+class PepperRotationResultDTO:
+    """Non-secret summary returned when rotating a storage config's URL signing pepper."""
+
+    s3_config_id: int
+    scope: str
+    project_id: int | None
+    hospital_id: int | None
+    pepper_rotated_at: datetime
+    grace_period_hours: int
+    auto: bool = False

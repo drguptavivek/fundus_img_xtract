@@ -85,3 +85,22 @@ Ensure a **Default Global** cloud storage configuration is active in **Admin →
    tar -xzf ~/restore_drill/configuration.tar.gz -C /path/to/fundus_img_xtract
    uv run scripts/restore_db.py ~/restore_drill/database.tar.gz
    ```
+
+## 6. Rotating PQC Backup Keys
+
+Use a **zero-gap dual-recipient overlap** when rotating your offline Post-Quantum backup keypair (annually or immediately if a custodian leaves / a private key may have been exposed):
+
+1. **Generate the new PQ keypair offline** and append its public `age1pq1...` recipient to your recipients file:
+   ```bash
+   make backup-pqc-keygen ARGS="--identity-out ~/offline_vault/fundus_backup_2027.agekey --recipient-out /tmp/backup_pqc_recipients.txt --append-recipient"
+   ```
+   Store the new private key in **two independent offline locations** before continuing.
+2. **Deploy the updated public recipients file** to the host (e.g. `/etc/fundus/backup_pqc_recipients.txt`) and update `BACKUP_PQC_EXPECTED_FINGERPRINTS` in `deploy.secrets.env` to pin **both** the new and (if overlapping) old fingerprints (or only the new fingerprint(s) for an immediate cutover).
+3. **Verify before the next scheduled run:**
+   ```bash
+   make backup-pqc-verify
+   ```
+4. **Run a backup and perform a decrypt drill** with the **new** offline private key (`age -d -i ~/offline_vault/fundus_backup_2027.agekey ...`) to confirm end-to-end recoverability.
+5. **Drop the retired public recipient** from `/etc/fundus/backup_pqc_recipients.txt` and `BACKUP_PQC_EXPECTED_FINGERPRINTS`, then re-run `make backup-pqc-verify`.
+6. **Retain the retired private key offline** (labeled with its active date range, e.g., `2026-12 to 2027-12`) until every historical `.age` backup encrypted under that key has aged out of your cloud retention window.
+

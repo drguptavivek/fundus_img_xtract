@@ -1,324 +1,61 @@
-# S3 Administration
+# Cloud Object Storage Administration
 
 ## Overview
 
-Administering S3 storage configurations for hospitals. This guide covers creating, managing, and monitoring S3 configurations through the admin interface.
+Cloud object storage is organized around **Global** (facility-wide) and **Project-Specific** S3-compatible configurations.
 
-All configuration, credential, sync-status, and retry routes require the global
-`admin` role. Hospital selection is a filter for administrators; it does not
-delegate access to `local_admin`, Lab Unit, or project roles.
+- **System `admin`** manages Global storage configs, the Default Global store, all project configs, sync monitoring/retries, backfill operations, and master encryption key status.
+- **Project-wide `project_admin`** (`can_manage_project_storage`) has self-service control over **their own project's** Cloud Object Storage panel inside **Admin → Projects** (`/admin/upload-projects`): they can select Default Global, pick another active Global profile, or add, test, edit/rotate, deactivate, and archive project-specific profiles strictly scoped to their own `project_id`.
+- Site/lab-unit-scoped `project_admin` grants, `local_admin`, and operational roles cannot alter Global or whole-project storage bindings.
 
-## S3 Configuration Management
+## Admin Surfaces
 
-### Creating a New S3 Configuration
+| Surface | Route | Access | Purpose |
+|---------|-------|--------|---------|
+| **Global & All Storage Configs** | `/admin/s3-configs` | System `admin` | Create Global/Project configs, run live 5-step probes, promote Default Global, toggle active, archive |
+| **Edit Storage Config** | `/admin/s3-configs/<id>/edit` | System `admin` | Rotate credentials, edit display name/addressing style/flags, rotate signing pepper |
+| **Project Cloud Storage Panel** | `/admin/upload-projects` -> Project Workspace | System `admin` & project-wide `project_admin` | Forward-only project binding, project-specific CRUD/test/rotate/archive, per-bucket object counts, binding audit history |
+| **Sync Outbox Dashboard** | `/admin/s3-sync-dashboard` | System `admin` | Monitor pending/in-progress/success/failed upload & delete outbox items, retry single or all failed items |
 
-**Route:** `GET /admin/s3-configs/new`
+## Storage Identity Immutability & Lifecycle
 
-**Required Fields:**
+- **Identity lock (`identity_locked`):** Once any object across the 8 media/report models references a config (`object_count > 0`), its `provider`, `bucket_name`, `endpoint_url`, and `key_prefix` become immutable (returns `409 config_conflict`). Display `name`, `access_key`, `secret_key`, `addressing_style`, `is_active`, `is_readable`, and `allow_pinned_overwrites` remain mutable.
+- **Forward-only switching:** Switching a project's storage binding records an append-only `ProjectStorageConfigEvent` row and routes new objects from that timestamp onward to the new bucket. Existing objects remain pinned to their original `s3_config_id` and stay readable.
+- **Deactivating (`is_active=False`):** Stops new writes while keeping `is_readable=True`. Deactivating the active Default Global config is rejected (`409`); promote another Global config first. If a project explicitly binds a deactivated config, new writes fail closed (`INV-5`) with a visible `failed` outbox row rather than silently falling back to Global Default.
+- **Archiving (`is_archived=True`):** Blocked (`409`) while the config is Default Global or bound to any project. Once unbound, archiving marks `is_active=False` and `is_archived=True` while preserving `is_readable=True` if historical objects still reference it (`INV-3`).
 
-| Field | Description | Example |
-|-------|-------------|---------|
-| Hospital | Select hospital (scoping) | City Eye Hospital |
-| Name | Display name | Production R2 Bucket |
-| Provider | S3 provider | r2, aws, hetzner, minio, other |
-| Bucket Name | S3 bucket name | `fundus-images-prod` |
-| Region | AWS region or equivalent | `auto`, `us-east-1`, `eu-central-1` |
-| Endpoint URL | Custom endpoint (non-AWS) | `https://<account>.r2.cloudflarestorage.com` |
-| Access Key | S3 access key | `AKIAIOSFODNN7EXAMPLE` |
-| Secret Key | S3 secret key | `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY` |
-| Addressing Style | How to address bucket | `virtual`, `path`, or `auto` |
+## Operational CLI Commands
 
-**Optional Fields:**
+### Facility Backfill (Existing Local Files -> Cloud)
+```bash
+# Dry-run sizing estimate across all 8 models (zero writes)
+make script SCRIPT=scripts/backfill_object_storage.py ARGS="--dry-run"
 
-| Field | Description | Default |
-|-------|-------------|---------|
-| Rotation Enabled | Enable credential rotation | `False` |
-| Rotate After Days | Days between rotations | `90` |
-| Cleanup Local After Upload | Delete local files after S3 upload | `False` |
+# Enqueue up to 5,000 unsynced files onto Celery s3_sync queue
+make script SCRIPT=scripts/backfill_object_storage.py ARGS="--apply --max-items 5000"
 
-### Addressing Styles
-
-| Style | URL Format | Use Case |
-|-------|-----------|----------|
-| `virtual` | `https://bucket.endpoint.com/key` | AWS S3, R2 (default) |
-| `path` | `https://endpoint.com/bucket/key` | MinIO, some custom S3 |
-| `auto` | Let boto3 decide | Recommended for most cases |
-
-### Provider-Specific Configuration
-
-#### Cloudflare R2
-
-```
-Provider: r2
-Endpoint URL: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
-Region: auto (or leave blank)
-Addressing Style: virtual
+# Restrict to one model or project, or run inline with rate limit
+make script SCRIPT=scripts/backfill_object_storage.py ARGS="--apply --model dr_report --inline --rate-limit 10"
 ```
 
-#### AWS S3
+### Master Key & Backup Key Commands
+```bash
+# Check active/previous master key IDs & DB ciphertext versions
+make object-storage-key-status
 
-```
-Provider: aws
-Endpoint URL: (leave blank for AWS)
-Region: us-east-1 (or your region)
-Addressing Style: auto (or virtual)
-```
+# Dry-run or apply zero-downtime master key re-encryption
+make object-storage-rotate-master-key ARGS="--dry-run"
+make object-storage-rotate-master-key ARGS="--apply"
 
-#### MinIO (Self-hosted)
-
-```
-Provider: minio
-Endpoint URL: http://localhost:9000
-Region: us-east-1
-Addressing Style: path
-```
-
-#### Hetzner Storage Box
-
-```
-Provider: hetzner
-Endpoint URL: https://<your-project>.your-objectstorage.com
-Region: <provided by Hetzner>
-Addressing Style: virtual
-```
-
-## Managing S3 Configurations
-
-### Viewing All Configurations
-
-**Route:** `GET /admin/s3-configs`
-
-Displays all S3 configurations with:
-- Hospital name
-- Provider badge (R2, AWS, etc.)
-- Bucket name
-- Active status
-- Sync status counts (pending/in-progress/success/failed)
-
-### Editing a Configuration
-
-**Route:** `GET /admin/s3-configs/<id>/edit`
-
-**Editable Fields:**
-- Name
-- Bucket name
-- Region
-- Endpoint URL
-- Access key / Secret key
-- Rotation settings
-- Active status
-
-**Important:** Disabling a config (`is_active=False`) causes new uploads to fall back to local storage.
-
-### Deleting a Configuration
-
-**Route:** `POST /admin/s3-configs/<id>/delete`
-
-**Constraints:**
-- Cannot delete active configuration
-- Must disable before deletion
-- Files with `s3_config_id` pointing to deleted config will show as orphaned
-
-## S3 Sync Status Dashboard
-
-### Hospital-Level Dashboard
-
-**Route:** `GET /admin/s3-sync-dashboard/hospital/<hospital_id>`
-
-**Displays:**
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Hospital: City Eye Hospital                                    │
-│  S3 Config: Production R2 (r2)                                  │
-│  Bucket: fundus-images-prod                                     │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  Sync Status Counts                                             │
-│  ┌──────────┬──────────┬──────────┬──────────┬──────────┐      │
-│  │ Pending  │ In Prog  │ Success  │ Failed   │ Total    │      │
-│  │    12    │     3    │   1450   │    2     │  1467    │      │
-│  └──────────┴──────────┴──────────┴──────────┴──────────┘      │
-│                                                                 │
-│  Failed Syncs (2)                                               │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │ File Type   │ Variant │ File          │ Attempts │ Error│   │
-│  │─────────────┼─────────┼───────────────┼──────────┼──────│   │
-│  │ direct_upld │ thumb   │ abc-123...jpg │    3     │ CN...│   │
-│  │ encounter   │ edited  │ def-456...jpg │    2     │ TL...│   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                    [Retry All]                                 │
-│                                                                 │
-│  Recent Sync Activity (last 50)                                 │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │ Status │ Type     │ Variant │ Updated At                │   │
-│  │────────┼──────────┼─────────┼───────────────────────────│   │
-│  │ ✓      │ enc_file │ orig    │ 2026-01-31 18:45:23      │   │
-│  │ ✓      │ enc_file │ thumb   │ 2026-01-31 18:45:22      │   │
-│  │ ✓      │ dir_upld │ orig    │ 2026-01-31 18:45:20      │   │
-│  │ ⚠      │ enc_set  │ edited  │ 2026-01-31 18:44:15      │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Retry Failed Syncs
-
-**Route:** `POST /admin/api/s3-sync-retry/<sync_id>`
-
-**Action:** Re-queues the file for S3 upload
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Sync retry queued"
-}
-```
-
-### System-Wide Dashboard
-
-**Route:** `GET /admin/s3-sync-dashboard`
-
-**Displays:**
-- All hospitals with S3 configuration
-- Per-hospital sync status counts
-- Overall summary statistics
-- Links to hospital detail pages
-
-## Credential Rotation
-
-### Manual Rotation
-
-**Route:** `POST /admin/s3-configs/<id>/rotate-pepper`
-
-**Process:**
-1. User enters new access key and secret key
-2. System updates `access_key_encrypted` and `secret_key_encrypted`
-3. Updates `last_rotation_at` timestamp
-4. Calculates `next_rotation_at` based on `rotate_after_days`
-
-### Automatic Rotation (Future)
-
-**Not yet implemented.** Planned feature:
-- Background job checks `next_rotation_at` daily
-- Sends alerts when rotation is due
-- May integrate with cloud provider APIs for automatic key rotation
-
-## URL Signing Configuration
-
-### URL Signing Pepper
-
-The `url_signing_pepper` field is used to generate HMAC-signed URLs for secure media access.
-
-**Purpose:**
-- Prevents unauthorized URL guessing
-- Time-limited access tokens
-- Per-hospital secret for isolation
-
-**Generated URL Format:**
-```
-/media/<uuid>?token=<hmac_signature>&expires=<unix_timestamp>
-```
-
-## Validation and Testing
-
-### Test Connection
-
-**Route:** `POST /admin/s3-configs/<id>/test-connection`
-
-**Tests:**
-1. Decrypt credentials
-2. Create S3 client
-3. Attempt `head_bucket` operation
-4. Report success or error
-
-**Possible Errors:**
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| `InvalidAccessKeyId` | Wrong access key | Verify credentials |
-| `SignatureDoesNotMatch` | Wrong secret key | Verify secret key |
-| `NoSuchBucket` | Bucket doesn't exist | Create bucket first |
-| `AccessDenied` | Insufficient permissions | Check IAM policy |
-| `ConnectionError` | Wrong endpoint URL | Verify endpoint |
-
-### Bucket Requirements
-
-**Required:**
-- Bucket must exist before configuration
-- IAM user must have `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`
-- IAM user must have `s3:ListBucket` for testing
-
-**CORS Configuration (optional):**
-
-```json
-{
-  "CORSRules": [
-    {
-      "AllowedOrigins": ["*"],
-      "AllowedMethods": ["GET", "HEAD"],
-      "AllowedHeaders": ["*"],
-      "ExposeHeaders": ["ETag"]
-    }
-  ]
-}
-```
-
-## Audit Logging
-
-All S3 operations are logged:
-
-```
-# Uploads
-S3_FILE_UPLOADED | s3_config_id=1 | hospital_id=5 | object_key=files/... | bucket=fundus-prod | etag="abc123"
-
-# Deletions
-S3_FILE_DELETED | s3_config_id=1 | hospital_id=5 | object_key=files/...
-
-# Sync status changes
-S3_SYNC_STATUS_UPDATE | sync_id=123 | status=success | attempt_count=1
-```
-
-**Log Locations:**
-- Application logs: `logs/s3_sync.log`
-- Security audit: `logs/security.audit.log`
-
-## Troubleshooting
-
-### Common Issues
-
-**Uploads stuck in "pending":**
-- Check Celery worker is running
-- Review S3 credentials
-- Verify network connectivity to S3 endpoint
-
-**High "failed" count:**
-- Check failed syncs for error patterns
-- Verify bucket permissions
-- Check S3 quota limits
-
-**Local files not deleted after S3 upload:**
-- Verify `cleanup_local_after_s3_upload` is enabled
-- Check `S3_FALLBACK_CONTROL` environment variable
-
-### Health Check
-
-Operational status is available from `GET /admin/api/s3-sync-status` and
-`GET /admin/api/s3-sync-stats`.
-
-**Response:**
-```json
-{
-  "status": "healthy",
-  "bucket_accessible": true,
-  "credentials_valid": true,
-  "last_sync_at": "2026-01-31T18:45:00Z"
-}
+# Generate / verify offline Post-Quantum (age >= 1.3.1) cloud backup keys
+make backup-pqc-keygen ARGS="--identity-out ~/offline/backup.agekey --recipient-out /tmp/backup_pqc.pub"
+make backup-pqc-verify
 ```
 
 ## Related Documentation
 
-- [S3 Storage System](../00-Core/S3_storage_system.md) - Architecture and data models
-- [S3 Sync Tracking](../16-NewFeature/S3/S3_sync_tracking.md) - Sync status API
-- [Security](../09-Security/S3_security.md) - Encryption and access control
+- [Cloud Object Storage System](../00-Core/S3_storage_system.md)
+- [Cloud Object Storage Security & Key Rotation](../09-Security/S3_security.md)
+- [Cloud Object Storage Sync Outbox & Tracking](../16-NewFeature/S3/S3_sync_tracking.md)
+- [Cloud Object Storage Setup Guide](../user-guide/s3-storage-setup.md)
+- [Cloud Object Storage REST API](../API/object-storage/README.md)

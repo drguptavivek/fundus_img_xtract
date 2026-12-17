@@ -190,6 +190,13 @@ backup-pqc-keygen: ## Generate a hybrid Post-Quantum (ML-KEM-768 + X25519) age b
 backup-pqc-verify: ## Verify age >= 1.3.1, PQC backup recipients, and pinned fingerprints.
 	uv run scripts/backup_pqc_keygen.py verify $(ARGS)
 
+.PHONY: object-storage-key-status object-storage-rotate-master-key
+object-storage-key-status: ## Inspect active/previous S3_ENCRYPTION_KEY IDs and DB secret versions inside web.
+	$(WEB_UV) python scripts/rotate_object_storage_keys.py --status $(ARGS)
+
+object-storage-rotate-master-key: ## Re-encrypt S3Config secrets under active S3_ENCRYPTION_KEY_ID. Pass ARGS="--dry-run" or ARGS="--apply".
+	$(WEB_UV) python scripts/rotate_object_storage_keys.py $(if $(ARGS),$(ARGS),--dry-run)
+
 .PHONY: alembic-head alembic-heads
 alembic-head: alembic-heads ## Alias for alembic-heads.
 

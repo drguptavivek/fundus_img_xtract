@@ -23,7 +23,10 @@ from .dto import (
     ConnectionProbeStepDTO,
     EffectiveObjectDTO,
     EncryptedBackupArtifactDTO,
+    EncryptionKeyStatusDTO,
+    MasterKeyRotationResultDTO,
     ObjectUploadResultDTO,
+    PepperRotationResultDTO,
     ProjectStorageBindingDTO,
     StorageConfigDTO,
 )
@@ -32,7 +35,14 @@ from .encryption import (
     encrypt_storage_secret,
     generate_signing_pepper,
     get_active_master_key,
+    get_loaded_key_ids,
+    inspect_ciphertext_version,
     is_v2_ciphertext,
+)
+from .key_rotation import (
+    get_encryption_key_status,
+    rotate_master_key_secrets,
+    rotate_signing_pepper,
 )
 from .exceptions import (
     BackupEncryptionError,
@@ -81,6 +91,14 @@ __all__ = [
     "ConnectionProbeStepDTO",
     "EffectiveObjectDTO",
     "EncryptedBackupArtifactDTO",
+    "EncryptionKeyStatusDTO",
+    "MasterKeyRotationResultDTO",
+    "PepperRotationResultDTO",
+    "get_encryption_key_status",
+    "get_loaded_key_ids",
+    "inspect_ciphertext_version",
+    "rotate_master_key_secrets",
+    "rotate_signing_pepper",
     "ObjectStorageError",
     "ObjectUploadResultDTO",
     "PROVIDER_DEFAULT_ENDPOINTS",

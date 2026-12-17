@@ -113,6 +113,28 @@ def is_v2_ciphertext(ciphertext: str | None) -> bool:
     return bool(ciphertext and ciphertext.startswith("v2:"))
 
 
+def inspect_ciphertext_version(ciphertext: str | None) -> str:
+    """Return a safe, non-secret version label such as ``'v2:k1'``, ``'v1'``, or ``'none'``."""
+    if not ciphertext:
+        return "none"
+    if ciphertext.startswith("v2:"):
+        parts = ciphertext.split(":", 2)
+        if len(parts) == 3 and parts[1]:
+            return f"v2:{parts[1]}"
+        return "v2:malformed"
+    if ciphertext.startswith("v1:"):
+        return "v1"
+    return "unknown"
+
+
+def get_loaded_key_ids() -> tuple[str, tuple[str, ...]]:
+    """Return ``(active_key_id, previous_key_ids)`` currently loaded from environment."""
+    active_kid, _ = get_active_master_key()
+    ring = _load_key_ring()
+    previous = tuple(sorted(k for k in ring if k != active_kid))
+    return active_kid, previous
+
+
 def encrypt_storage_secret(plaintext: str, *, purpose: str = "generic", key_id: str | None = None) -> str:
     """Encrypt a storage credential or pepper into ``v2:<kid>:<b64>`` format."""
     if not isinstance(plaintext, str) or not plaintext:

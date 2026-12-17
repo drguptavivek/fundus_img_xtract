@@ -57,10 +57,12 @@ For a project-specific config, set `"scope": "project"`, `"project_id": 4`, and 
 
 Executes `put_object` -> `head_object` -> `get_object` -> `presigned_get` -> `delete_object` under `<key_prefix>/_healthcheck/<uuid>.txt`. Returns `200` when all steps succeed, `400` with per-step failure diagnostics otherwise.
 
-### 5. Lifecycle Actions
-- `POST /api/object-storage/configs/<config_id>/set-default-global` — Atomically promotes an active Global config as the sole default global store.
+### 5. Lifecycle & Key Rotation Actions
+- `POST /api/object-storage/configs/<config_id>/set-default-global` — Atomically promotes an active Global config as the sole default global store (system `admin` only).
 - `POST /api/object-storage/configs/<config_id>/toggle-active` — Toggles new-write eligibility (`is_active`) while keeping `is_readable=true` so historical objects remain readable (rejects deactivating the default global config with `409`).
 - `POST /api/object-storage/configs/<config_id>/archive` — Archives an unbound, non-default config while keeping `is_readable=true` if historical objects reference it.
+- `POST /api/object-storage/configs/<config_id>/rotate-pepper` — Rotates the config's `v2:<kid>:` HMAC URL-signing pepper while keeping the prior pepper valid for a 24-hour grace period (`admin` or authorized project-wide `project_admin` for own project configs).
+- `GET /api/object-storage/encryption/status` — Returns non-secret master encryption keyring status (`active_key_id`, `previous_key_ids`, `secrets_by_version`, `needs_reencryption_count`) for zero-downtime `S3_ENCRYPTION_KEY` rotation (system `admin` only).
 
 ### 6. Project Storage Binding (Forward-Only)
 - `GET /api/projects/<project_id>/storage-config` — Returns `project_storage_binding`, `global_storage_configs`, `project_storage_configs`, `project_storage_breakdown` (per-bucket historical counts), and `project_storage_history` (append-only audit log).

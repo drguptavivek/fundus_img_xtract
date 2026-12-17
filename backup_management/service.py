@@ -226,7 +226,7 @@ def _add_application(path: Path, repo: Path) -> None:
             shutil.rmtree(temporary)
 
 
-def _promote(source: Path, destination: Path, repo: Path) -> None:
+def _promote(source: Path, destination: Path, repo: Path) -> bool:
     if destination.exists() or destination.is_symlink():
         existing = verify_bundle(destination, repo)
         source_manifest = verify_bundle(source, repo)
@@ -248,7 +248,8 @@ def _promote(source: Path, destination: Path, repo: Path) -> None:
             finally:
                 if temporary.exists():
                     shutil.rmtree(temporary)
-        return
+            return True
+        return False
     temporary = destination.parent / (".partial-" + uuid4().hex)
     private_directory(temporary)
     try:
@@ -259,6 +260,7 @@ def _promote(source: Path, destination: Path, repo: Path) -> None:
     finally:
         if temporary.exists():
             shutil.rmtree(temporary)
+    return True
 
 
 def prune(root: Path, repo: Path, policy: dict, now: datetime, *, apply: bool = False) -> list[str]:
@@ -293,7 +295,59 @@ def prune(root: Path, repo: Path, policy: dict, now: datetime, *, apply: bool = 
     return removed
 
 
-def run_backup(repo: Path, root: Path, *, now: datetime | None = None, dry_run: bool = False) -> dict:
+def _sync_scheduled_bundles_to_cloud(
+    root: Path,
+    selected_periods: dict[str, str],
+    tiers_to_sync: list[str],
+    *,
+    require_cloud: bool,
+) -> dict:
+    """Encrypt and upload verified scheduled bundles to Default Global cloud storage."""
+    from db_transaction_manager import get_db_session
+    from object_storage.backup_sync import cloud_backup_sync_enabled, upload_scheduled_backup_set
+    from object_storage.exceptions import ObjectStorageError
+
+    if not require_cloud and not cloud_backup_sync_enabled():
+        return {"status": "disabled", "uploaded_keys": []}
+
+    uploaded_keys: list[str] = []
+    s3_config_id = None
+    bucket = None
+    try:
+        with get_db_session() as db:
+            for tier in tiers_to_sync:
+                period = selected_periods[tier]
+                bundle_dir = root / tier / period
+                batch = upload_scheduled_backup_set(
+                    db,
+                    bundle_dir,
+                    tier=tier,
+                    period=period,
+                    require_cloud=True,
+                )
+                s3_config_id = batch.s3_config_id
+                bucket = batch.bucket
+                uploaded_keys.extend(item.full_key for item in batch.uploaded)
+    except ObjectStorageError as exc:
+        raise BackupError(f"PQC cloud backup sync failed: {exc}") from exc
+
+    return {
+        "status": "uploaded",
+        "s3_config_id": s3_config_id,
+        "bucket": bucket,
+        "tiers": list(tiers_to_sync),
+        "uploaded_keys": uploaded_keys,
+    }
+
+
+def run_backup(
+    repo: Path,
+    root: Path,
+    *,
+    now: datetime | None = None,
+    dry_run: bool = False,
+    cloud_sync: bool | None = None,
+) -> dict:
     repo, root = repo.resolve(), root.absolute()
     now = (now or utcnow()).astimezone(timezone.utc)
     if dry_run:
@@ -333,10 +387,30 @@ def run_backup(repo: Path, root: Path, *, now: datetime | None = None, dry_run: 
                     verify_bundle(staging, repo, archives=True)
                     os.rename(staging, destination)
                     print(f"Verified backup committed: {destination}", flush=True)
+                promoted_tiers: list[str] = ["daily"]
                 for tier in TIERS[1:]:
-                    _promote(destination, root / tier / selected_periods[tier], repo)
+                    if _promote(destination, root / tier / selected_periods[tier], repo):
+                        promoted_tiers.append(tier)
                 removed = prune(root, repo, policy, now, apply=True)
-                result = {"status": "success", "completed_at": utcnow().isoformat(), "snapshot_at": now.isoformat(), "daily_set": str(destination), "periods": selected_periods, "pruned_sets": removed}
+                cloud_result = (
+                    {"status": "disabled", "uploaded_keys": []}
+                    if cloud_sync is False
+                    else _sync_scheduled_bundles_to_cloud(
+                        root,
+                        selected_periods,
+                        promoted_tiers,
+                        require_cloud=bool(cloud_sync),
+                    )
+                )
+                result = {
+                    "status": "success",
+                    "completed_at": utcnow().isoformat(),
+                    "snapshot_at": now.isoformat(),
+                    "daily_set": str(destination),
+                    "periods": selected_periods,
+                    "pruned_sets": removed,
+                    "cloud_sync": cloud_result,
+                }
                 atomic_json(root / "last-run.json", result)
                 return result
             except BaseException as error:

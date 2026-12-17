@@ -49,6 +49,26 @@ deb https://deb.debian.org/debian-security trixie-security main contrib non-free
     rm -rf /var/lib/apt/lists/*
 
 # ======================================================================
+# Post-Quantum age (>= 1.3.1, ML-KEM-768 + X25519) pinned by SHA-256
+# ======================================================================
+ARG TARGETARCH
+ARG AGE_VERSION=1.3.1
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+        amd64) AGE_SHA256="bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377" ;; \
+        arm64) AGE_SHA256="c6878a324421b69e3e20b00ba17c04bc5c6dab0030cfe55bf8f68fa8d9e9093a" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-${TARGETARCH:-amd64}.tar.gz" \
+        -o /tmp/age.tar.gz; \
+    echo "${AGE_SHA256}  /tmp/age.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/age.tar.gz -C /tmp; \
+    install -m 0755 /tmp/age/age /usr/local/bin/age; \
+    install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen; \
+    rm -rf /tmp/age /tmp/age.tar.gz; \
+    age --version
+
+# ======================================================================
 # UV (dependencies are installed into the shared /app/.venv volume)
 # ======================================================================
 RUN pip install --no-cache-dir uv

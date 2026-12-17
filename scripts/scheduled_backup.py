@@ -21,11 +21,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("run", "plan", "retention-preview", "status", "install-cron"))
     parser.add_argument("--root", type=Path, default=Path.home() / "backups" / "scheduled")
+    parser.add_argument(
+        "--cloud-sync",
+        action="store_true",
+        help="Require PQC-encrypted (age >= 1.3.1 ML-KEM-768) upload to Default Global cloud storage.",
+    )
     args = parser.parse_args(argv)
     print(f"[{utcnow().isoformat()}] Scheduled backup: {args.action}", flush=True)
     try:
         if args.action == "run":
-            print(json.dumps(run_backup(REPO, args.root), indent=2))
+            cloud_flag = True if args.cloud_sync else None
+            print(json.dumps(run_backup(REPO, args.root, cloud_sync=cloud_flag), indent=2))
         elif args.action == "plan":
             print(json.dumps(run_backup(REPO, args.root, dry_run=True), indent=2))
         elif args.action == "install-cron":

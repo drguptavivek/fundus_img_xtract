@@ -105,3 +105,51 @@ class ConnectionProbeResultDTO:
     steps: tuple[ConnectionProbeStepDTO, ...] = ()
     error: str | None = None
     diagnostics: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class BackupRecipientDTO:
+    """Validated Post-Quantum age recipient (ML-KEM-768 + X25519)."""
+
+    recipient: str
+    fingerprint: str
+
+
+@dataclass(frozen=True)
+class EncryptedBackupArtifactDTO:
+    """Ephemeral PQC-encrypted backup file ready for multipart cloud upload."""
+
+    source_name: str
+    ciphertext_path: str
+    plaintext_sha256: str
+    ciphertext_sha256: str
+    plaintext_bytes: int
+    ciphertext_bytes: int
+    recipients: tuple[BackupRecipientDTO, ...]
+    age_version: str
+
+
+@dataclass(frozen=True)
+class CloudBackupUploadDTO:
+    """Record of one PQC-encrypted backup object uploaded to cloud storage."""
+
+    s3_config_id: int
+    bucket: str
+    object_key: str
+    full_key: str
+    plaintext_sha256: str
+    ciphertext_sha256: str
+    plaintext_bytes: int
+    ciphertext_bytes: int
+    recipient_fingerprints: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CloudBackupBatchResultDTO:
+    """Outcome of syncing a backup set or manual backup batch to cloud storage."""
+
+    status: Literal["uploaded", "disabled"]
+    s3_config_id: int | None = None
+    bucket: str | None = None
+    uploaded: tuple[CloudBackupUploadDTO, ...] = ()
+    skipped_reason: str | None = None

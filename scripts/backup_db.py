@@ -222,6 +222,11 @@ def main(argv=None):
     """Main backup function."""
     parser = argparse.ArgumentParser(description="Back up PostgreSQL and optionally app code to ~/backups.")
     parser.add_argument("--db-only", action="store_true", help="Back up only PostgreSQL; skip the app code archive.")
+    parser.add_argument(
+        "--cloud-sync",
+        action="store_true",
+        help="Encrypt copies with PQC age (>= 1.3.1 ML-KEM-768) and upload to Default Global cloud storage.",
+    )
     args = parser.parse_args(argv)
     print("=" * 60)
     print("Database Backup Script")
@@ -269,6 +274,29 @@ def main(argv=None):
             print(f"App Location: {app_backup_file}")
         if checksums:
             print(f"Checksums: {checksums_path}")
+        repo_root = Path(__file__).resolve().parents[1]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from object_storage.backup_sync import cloud_backup_sync_enabled, upload_manual_backup_files
+
+        if args.cloud_sync or cloud_backup_sync_enabled():
+            from db_transaction_manager import get_db_session
+
+            upload_paths = [backup_file]
+            if app_backup_file:
+                upload_paths.append(app_backup_file)
+            if checksums_path.exists():
+                upload_paths.append(checksums_path)
+            with get_db_session() as db:
+                batch = upload_manual_backup_files(
+                    db,
+                    upload_paths,
+                    timestamp=timestamp,
+                    require_cloud=True,
+                )
+            print(f"Cloud PQC Sync: uploaded {len(batch.uploaded)} .age object(s) to bucket '{batch.bucket}'")
+            for item in batch.uploaded:
+                print(f"  - {item.full_key} ({item.ciphertext_bytes} bytes)")
         print("=" * 60)
     else:
         print("=" * 60)

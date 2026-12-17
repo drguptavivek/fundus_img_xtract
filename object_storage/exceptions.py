@@ -32,3 +32,7 @@ class StorageInactiveBindingError(StorageConfigError):
 
 class StorageClientError(ObjectStorageError):
     """Failure communicating with the upstream S3-compatible object store."""
+
+
+class BackupEncryptionError(ObjectStorageError):
+    """Fail-closed PQC backup encryption, recipient verification, or age tooling error."""

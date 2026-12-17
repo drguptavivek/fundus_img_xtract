@@ -334,6 +334,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 
 ### Utilities (`docs/10-DEVELOP/Utilities/`)
 - [Host Backup Commands](docs/10-DEVELOP/database-backups.md) - Manual and scheduled DB/source/config backups at 00:01 UTC, daily/weekly/monthly/yearly retention, integrity checks, and progress
+- [Post-Quantum (PQC) Cloud Backups & Cold Restore](docs/10-DEVELOP/PQC_Cloud_Backups_and_Cold_Restore.md) - S3/GCS-only hybrid ML-KEM-768 + X25519 (`age >= 1.3.1`) encrypted database backups, offline key custody, and cold-restore drill
 - [Utilities Overview](docs/10-DEVELOP/Utilities/00-utility_locations.md) - Complete listing of all utility functions and modules
 - [Utilities by Category](docs/10-DEVELOP/Utilities/01-overview_of_all_utils.md) - Categorization of utilities by functionality
 

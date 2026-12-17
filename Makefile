@@ -183,6 +183,13 @@ backup-retention-preview: ## Show expired managed backup sets without deleting a
 backup-schedule-install: ## Install the daily 00:01 UTC backup in the current user's crontab.
 	uv run scripts/scheduled_backup.py install-cron
 
+.PHONY: backup-pqc-keygen backup-pqc-verify
+backup-pqc-keygen: ## Generate a hybrid Post-Quantum (ML-KEM-768 + X25519) age backup keypair.
+	uv run scripts/backup_pqc_keygen.py generate $(ARGS)
+
+backup-pqc-verify: ## Verify age >= 1.3.1, PQC backup recipients, and pinned fingerprints.
+	uv run scripts/backup_pqc_keygen.py verify $(ARGS)
+
 .PHONY: alembic-head alembic-heads
 alembic-head: alembic-heads ## Alias for alembic-heads.
 

@@ -16,9 +16,13 @@ from .client import (
     upload_file_multipart,
 )
 from .dto import (
+    BackupRecipientDTO,
+    CloudBackupBatchResultDTO,
+    CloudBackupUploadDTO,
     ConnectionProbeResultDTO,
     ConnectionProbeStepDTO,
     EffectiveObjectDTO,
+    EncryptedBackupArtifactDTO,
     ObjectUploadResultDTO,
     ProjectStorageBindingDTO,
     StorageConfigDTO,
@@ -31,6 +35,7 @@ from .encryption import (
     is_v2_ciphertext,
 )
 from .exceptions import (
+    BackupEncryptionError,
     ObjectStorageError,
     StorageClientError,
     StorageConfigError,
@@ -68,9 +73,14 @@ from .validation import (
 )
 
 __all__ = [
+    "BackupEncryptionError",
+    "BackupRecipientDTO",
+    "CloudBackupBatchResultDTO",
+    "CloudBackupUploadDTO",
     "ConnectionProbeResultDTO",
     "ConnectionProbeStepDTO",
     "EffectiveObjectDTO",
+    "EncryptedBackupArtifactDTO",
     "ObjectStorageError",
     "ObjectUploadResultDTO",
     "PROVIDER_DEFAULT_ENDPOINTS",

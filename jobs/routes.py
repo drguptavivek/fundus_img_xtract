@@ -4,6 +4,7 @@ import json
 from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required, current_user
 from auth.roles import roles_required
+from auth.utils import get_client_ip
 from job_store import db_create_job, db_get_job_payload
 from sqlalchemy.orm import selectinload
 from sqlalchemy import select
@@ -220,8 +221,7 @@ def regenerate_export(job_token: str):
         if not _current_user_can_see(job, allowed_lab_units):
             abort(404)
 
-        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        ip = xff or (request.remote_addr or "-")
+        ip = get_client_ip()
         uploader_username = getattr(current_user, "username", None)
         uploader_user_id = getattr(current_user, "id", None)
 

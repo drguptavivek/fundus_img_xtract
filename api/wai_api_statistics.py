@@ -10,6 +10,7 @@ from flask_login import current_user
 
 from app_cache import cache
 from auth.roles import roles_required
+from auth.utils import get_client_ip
 from db_transaction_manager import get_db_session
 from services.wai_api_statistics import (
     WaiStatsFilters,
@@ -156,8 +157,7 @@ def wai_api_statistics_encounters():
 @api_bp.route("/analytics/wai-api-statistics/inference-runs/<int:inference_run_id>/retry", methods=["POST"])
 @roles_required("admin", "local_admin", "data_manager")
 def wai_api_statistics_retry(inference_run_id: int):
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    remote_addr = xff or (request.remote_addr or "-")
+    remote_addr = get_client_ip()
     try:
         with get_db_session() as db:
             payload = retry_failed_inference_run(

@@ -29,7 +29,7 @@ def _scopes(ctx: BuildContext) -> dict:
     return found
 
 
-_AI_PROBABILITY = re.compile(r"AI probability:\s*([0-9.]+)", re.IGNORECASE)
+_AI_PROBABILITY = re.compile(r"AI probability:\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 _AI_CLASS_NAME = re.compile(r"Predicted class name:[ \t]*(.+)")
 
 
@@ -38,7 +38,7 @@ def _ai_comment_fields(comment: str | None) -> dict:
     probability = _AI_PROBABILITY.search(comment or "")
     class_name = _AI_CLASS_NAME.search(comment or "")
     return {
-        "ai_probability": float(probability.group(1).rstrip(".")) if probability else None,
+        "ai_probability": float(probability.group(1)) if probability else None,
         "ai_predicted_class_name": class_name.group(1).strip() if class_name else None,
     }
 

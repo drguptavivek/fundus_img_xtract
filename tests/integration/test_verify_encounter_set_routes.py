@@ -2960,3 +2960,35 @@ def test_encounter_set_browser_detail_includes_wai_pills(
     assert detail["wai_pills"] == [{**expected, "title": f"{grade} ({model_title})"}]
     image_row = next(row for row in detail["images"] if row["id"] == image.id)
     assert image_row["wai_pills"] == [expected]
+
+
+def test_async_update_metadata_with_missing_referral_and_positive_disease_implies_yes_without_flash(
+    client, auth_client_factory, encounter_set_data, db_session, csrf_token
+):
+    """The EncounterSet browser posts referral_suggestion='missing' when the select is untouched;
+    selecting a positive disease must still promote referral_suggestion to 'yes' and async saves
+    must not leave unconsumed flash messages in the session."""
+    admin = UserFactory.create_admin(db_session, username=f"admin_async_meta_{uuid.uuid4().hex[:8]}")
+    auth_client = auth_client_factory(admin)
+    encounter = encounter_set_data["encounter"]
+    encounter.referral_suggestion = "missing"
+    encounter.referral_positive_diseases_json = []
+    db_session.flush()
+
+    response = auth_client.post(
+        f"/verify_encounter_set/metadata/{encounter.uuid}",
+        data={
+            "__present__metadata__encounter__referral_suggestion": "1",
+            "metadata__encounter__referral_suggestion": "missing",
+            "__present__metadata__encounter__referral_positive_diseases": "1",
+            "metadata__encounter__referral_positive_diseases": "Glaucoma",
+        },
+        headers={"X-CSRFToken": csrf_token, "X-EncounterSet-Async": "1"},
+    )
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json() == {"success": True}
+    db_session.refresh(encounter)
+    assert encounter.referral_suggestion == "yes"
+    assert encounter.referral_positive_diseases_json == ["Glaucoma"]
+    with auth_client.session_transaction() as sess:
+        assert "_flashes" not in sess

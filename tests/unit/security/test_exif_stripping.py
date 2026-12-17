@@ -110,3 +110,28 @@ class TestLosslessJpegStrip:
         original = self._photo_with_metadata()
         broken = original[:2] + b"\x00\x00" + original[2:]  # not a valid marker stream
         assert strip_exif_data(broken) == broken  # undecodable: returned unchanged
+
+    def test_progressive_jpeg_preserves_scans_and_strips_inter_scan_metadata(self):
+        import random
+
+        rng = random.Random(11)
+        img = Image.new("RGB", (96, 96))
+        img.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(96 * 96)])
+        exif = img.getexif()
+        exif[0x010E] = "Sensitive Patient Data"
+        out = BytesIO()
+        img.save(out, format="JPEG", quality=90, progressive=True, exif=exif)
+        progressive = out.getvalue()
+
+        # Inject a COM segment containing 0xFF 0xD9 (EOI-like bytes) right before the second SOS scan.
+        first_sos = progressive.index(b"\xff\xda")
+        second_sos = progressive.index(b"\xff\xda", first_sos + 2)
+        comment_payload = b"inter-scan secret \xff\xd9 patient"
+        com_segment = b"\xff\xfe" + (len(comment_payload) + 2).to_bytes(2, "big") + comment_payload
+        with_inter_scan_com = progressive[:second_sos] + com_segment + progressive[second_sos:]
+
+        clean = strip_exif_data(with_inter_scan_com)
+        assert b"Sensitive Patient Data" not in clean
+        assert b"inter-scan secret" not in clean
+        with Image.open(BytesIO(progressive)) as before, Image.open(BytesIO(clean)) as after:
+            assert list(after.getdata()) == list(before.getdata())

@@ -11,6 +11,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from auth.utils import get_client_ip
 from authz.project_access import (
     allowed_project_lab_unit_ids,
     can_run_wai,
@@ -94,12 +95,11 @@ def encounter_set_wadhwani_inference_run():
         if not project_id:
             flash("Select a project before queueing DR-DME screening.", "warning")
             return redirect(url_for("remidio_api_uploads.encounter_set_wadhwani_inference", workflow="dr_dme"))
-        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         result = encounter_service.create_manual_job(
             encounter_ids=encounter_ids,
             project_id=project_id,
             user=current_user,
-            remote_addr=xff or (request.remote_addr or "-"),
+            remote_addr=get_client_ip(),
         )
         if not result.success:
             flash(result.message, "warning" if result.status_code < 500 else "danger")
@@ -119,8 +119,7 @@ def encounter_set_wadhwani_inference_run():
         flash("Select at least one EncounterSet image.", "warning")
         return redirect(url_for("remidio_api_uploads.encounter_set_wadhwani_inference", project_id=project_id))
 
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    remote_addr = xff or (request.remote_addr or "-")
+    remote_addr = get_client_ip()
     with transaction_scope() as db:
         integration = get_linked_wadhwani_integration(db)
         glaucoma = get_glaucoma_disease(db)

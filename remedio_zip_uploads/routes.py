@@ -14,6 +14,7 @@ from job_store import db_create_job
 from worker import queue_job
 from . import bp
 from auth.roles import roles_required
+from auth.utils import get_client_ip
 from upload_profiles.service import (
     UPLOAD_KIND_ENCOUNTER_SET,
     UPLOAD_KIND_REMIDIO,
@@ -354,8 +355,7 @@ def upload_files():
             try:
                 meta_dir = daily_upload_dir.parent.parent / "upload_meta"
                 meta_dir.mkdir(parents=True, exist_ok=True)
-                xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-                ip = xff or (request.remote_addr or "-")
+                ip = get_client_ip()
                 meta = {
                     "filename": save_path.name,
                     "uploaded_at": datetime.now(timezone.utc).isoformat() + "Z",
@@ -390,8 +390,7 @@ def upload_files():
 
     # Create Job in DB and queue background work
     # Capture uploader identity and client IP
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    ip = xff or (request.remote_addr or "-")
+    ip = get_client_ip()
     uploader_username = getattr(current_user, "username", None)
     uploader_user_id = getattr(current_user, "id", None)
     job_token = db_create_job(

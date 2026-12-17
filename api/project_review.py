@@ -18,6 +18,7 @@ from project_review.service import (
     list_projects,
     verify_direct_image,
 )
+from auth.utils import get_client_ip
 from authz.project_access import project_capabilities
 from job_store import db_create_job
 from models import Job
@@ -200,12 +201,11 @@ def create_project_export(project_id: int):
                     f"the current filters match {preview['encounter_count']}."
                 ),
             }), 400
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
     job_token = db_create_job(
         ["project_export"], [],
         uploader_user_id=current_user.id,
         uploader_username=current_user.username,
-        uploader_ip=xff or request.remote_addr or "-",
+        uploader_ip=get_client_ip(),
         project_id=project_id,
         upload_type="project_export",
     )

@@ -312,7 +312,7 @@
             Review all ({{ detail.images | length }} image{{ '' if detail.images | length == 1 else 's' }} + {{ pdf_count }} PDF{{ '' if pdf_count == 1 else 's' }})
           </button>
           {% endif %}
-          {% if detail.verified_status != 'verified' %}
+          {% if detail.verified_status not in ('verified', 'excluded') %}
           {% set pending_review = detail.images | rejectattr('is_reviewed') | rejectattr('is_not_gradable') | map(attribute='uuid') | list %}
           <button type="button" class="btn btn-sm btn-success"
                   data-one-click-verify
@@ -327,7 +327,7 @@
           <span class="small w-100 text-end" data-one-click-verify-status role="status"></span>
           {% endif %}
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('verify_encounter_set.verify_encounter', uuid=detail.uuid) }}">
-            {{ 'View Verification' if detail.verified_status == 'verified' else 'Verify' }}
+            {{ 'View Verification' if detail.verified_status in ('verified', 'excluded') else 'Verify' }}
           </a>
           <button type="button" class="btn btn-sm btn-outline-secondary"
                   id="refresh-source-btn-{{ detail.id }}"
@@ -355,7 +355,7 @@
           <link rel="prefetch" href="{{ attachment_url }}" type="application/pdf">
           <a href="{{ attachment_url }}"
              data-pswp-type="html"
-             data-pswp-html="<div class='pswp__pdfwrap'><iframe src='{{ attachment_url }}' title='{{ attachment.report_type or attachment.filename }}'></iframe></div>"
+             data-pswp-html="<div class='pswp__pdfwrap'><iframe src='{{ attachment_url }}' title='{{ (attachment.report_type or attachment.filename or "PDF") | e | forceescape }}'></iframe></div>"
              data-pswp-caption="{{ attachment.report_type or 'PDF' }}{% if attachment.metadata_caption %} | {{ attachment.metadata_caption }}{% endif %}"
              title="{{ attachment.report_type or 'PDF' }}{% if attachment.metadata_caption %} | {{ attachment.metadata_caption }}{% endif %}"></a>
             {% endif %}

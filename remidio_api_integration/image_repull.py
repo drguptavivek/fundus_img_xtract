@@ -21,11 +21,11 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from db_transaction_manager import get_db_session
 from auth.utils import utcnow
-from models import BASE_DIR, EncounterSetImage, RemidioConnection, RemidioExam, RemidioImage
+from models import BASE_DIR, EncounterSetImage, RemidioConnection, RemidioExam, RemidioImage, RemidioSite
 from utils.image_processing import has_default_quality_75_tables, strip_exif_data
 from utils.log_sanitize import sanitize_log_value
 
@@ -91,6 +91,8 @@ def repull_batch(
     groups = _damaged_groups(limit_images=max(1, limit_images), before=before, summary=summary)
     summary.groups = len(groups)
     summary.done = not groups
+    if groups:
+        summary.next_before = next(reversed(groups))[2].isoformat()
     if dry_run or not groups:
         return summary
 
@@ -123,19 +125,21 @@ def _damaged_groups(*, limit_images: int, before: date | None, summary: RepullSu
     groups: OrderedDict[tuple, list[Candidate]] = OrderedDict()
     found = 0
     with get_db_session() as db:
+        site_identifier = func.coalesce(RemidioExam.site_custom_identifier, RemidioSite.site_custom_identifier)
         statement = (
             select(
                 RemidioImage.remidio_image_id,
                 RemidioExam.remidio_connection_id,
-                RemidioExam.site_custom_identifier,
+                site_identifier,
                 RemidioExam.exam_date,
                 EncounterSetImage.folder_rel,
                 EncounterSetImage.original_filename,
                 EncounterSetImage.patient_encounter_id,
             )
             .join(RemidioExam, RemidioExam.id == RemidioImage.remidio_exam_id)
+            .outerjoin(RemidioSite, RemidioSite.id == RemidioExam.remidio_site_id)
             .join(EncounterSetImage, EncounterSetImage.id == RemidioImage.encounter_set_image_id)
-            .where(RemidioExam.exam_date.is_not(None), RemidioExam.site_custom_identifier.is_not(None))
+            .where(RemidioExam.exam_date.is_not(None), site_identifier.is_not(None))
             .order_by(RemidioExam.exam_date.desc(), RemidioImage.id)
         )
         if before is not None:
@@ -204,7 +208,7 @@ def _repair_one(client: RemidioClient, candidate: Candidate, url: str | None, su
         return
     try:
         content, _content_type = client.download_file(url)
-        if has_default_quality_75_tables(content[:HEADER_BYTES]):
+        if has_default_quality_75_tables(content):
             summary.source_is_quality_75 += 1  # the source itself is quality 75: nothing better to restore
             return
         clean = strip_exif_data(content)

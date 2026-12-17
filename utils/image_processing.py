@@ -394,7 +394,7 @@ def create_thumbnail_for_image(
 # JPEG segments that carry no pixel data and may carry identifiers: APP1 (Exif/XMP), APP3-APP13
 # (IPTC, Photoshop, ...), APP15 and comments. APP0 JFIF, APP2 ICC colour profile and APP14 Adobe
 # (colour transform) change how pixels are interpreted, so they are kept.
-_JPEG_STANDALONE = frozenset({0x01, *range(0xD0, 0xD9)})
+_JPEG_STANDALONE = frozenset({0x01, *range(0xD0, 0xD8)})
 
 
 def _strip_jpeg_metadata(data: bytes) -> bytes | None:
@@ -406,28 +406,48 @@ def _strip_jpeg_metadata(data: bytes) -> bytes | None:
         return None
     out = bytearray(b"\xff\xd8")
     pos = 2
-    while pos + 4 <= len(data):
+    while pos + 2 <= len(data):
         if data[pos] != 0xFF:
             return None
         marker = data[pos + 1]
         if marker == 0xFF:  # fill byte
             pos += 1
             continue
+        if marker == 0xD9:  # end of image; anything appended after EOI is dropped
+            out += b"\xff\xd9"
+            return bytes(out)
         if marker in _JPEG_STANDALONE:
             out += data[pos:pos + 2]
             pos += 2
             continue
+        if marker == 0x00 or pos + 4 > len(data):
+            return None
         length = int.from_bytes(data[pos + 2:pos + 4], "big")
         if length < 2 or pos + 2 + length > len(data):
             return None
         segment = data[pos:pos + 2 + length]
         payload = segment[4:]
-        if marker == 0xDA:  # start of scan: the rest is entropy-coded data up to EOI
+        if marker == 0xDA:  # start of scan: copy entropy-coded data up to the next real marker
             out += segment
-            rest = data[pos + 2 + length:]
-            end = rest.find(b"\xff\xd9")
-            out += rest if end < 0 else rest[:end + 2]  # anything appended after EOI is dropped
-            return bytes(out)
+            scan_pos = pos + 2 + length
+            i = scan_pos
+            while i < len(data):
+                ff = data.find(0xFF, i)
+                if ff < 0 or ff + 1 >= len(data):
+                    return None
+                next_byte = data[ff + 1]
+                if next_byte == 0x00 or 0xD0 <= next_byte <= 0xD7:  # byte-stuffed 0xFF or RSTn
+                    i = ff + 2
+                    continue
+                if next_byte == 0xFF:  # fill byte before marker
+                    i = ff + 1
+                    continue
+                out += data[scan_pos:ff]
+                pos = ff
+                break
+            else:
+                return None
+            continue
         keep = not (
             marker == 0xFE
             or marker == 0xE1
@@ -460,21 +480,40 @@ _QUALITY_75_LUMINANCE = [(_STD_LUMINANCE[_ZIGZAG[i]] * 50 + 50) // 100 for i in 
 def has_default_quality_75_tables(image_head: bytes) -> bool:
     """True when a JPEG's luminance table is the quality-75 one the old metadata strip wrote.
 
-    Only the first few KB (the header) are needed. Used to tell images the old lossy strip
+    Only the header up to the first scan is inspected. Used to tell images the old lossy strip
     re-encoded from untouched ones.
     """
     if image_head[:2] != b"\xff\xd8":
         return False
     pos = 2
-    while pos + 4 <= len(image_head) and image_head[pos] == 0xFF:
+    while pos + 2 <= len(image_head) and image_head[pos] == 0xFF:
         marker = image_head[pos + 1]
+        if marker == 0xFF:
+            pos += 1
+            continue
+        if marker in (0xD9, 0xDA):
+            break
+        if marker in _JPEG_STANDALONE:
+            pos += 2
+            continue
+        if marker == 0x00 or pos + 4 > len(image_head):
+            break
         length = int.from_bytes(image_head[pos + 2:pos + 4], "big")
+        if length < 2 or pos + 2 + length > len(image_head):
+            break
         if marker == 0xDB:
             segment = image_head[pos + 4:pos + 2 + length]
-            if segment and segment[0] == 0:  # 8-bit precision, table id 0 (luminance)
-                return list(segment[1:65]) == _QUALITY_75_LUMINANCE
-        if marker == 0xDA:
-            break
+            offset = 0
+            while offset < len(segment):
+                info = segment[offset]
+                precision = info >> 4
+                table_id = info & 0x0F
+                table_bytes = 64 if precision == 0 else 128
+                if precision not in (0, 1) or offset + 1 + table_bytes > len(segment):
+                    break
+                if precision == 0 and table_id == 0:
+                    return list(segment[offset + 1:offset + 65]) == _QUALITY_75_LUMINANCE
+                offset += 1 + table_bytes
         pos += 2 + length
     return False
 

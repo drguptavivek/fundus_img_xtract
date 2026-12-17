@@ -8,6 +8,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import text
 
 from auth.decorators import require_recent_reauthentication
+from auth.utils import get_client_ip
 from authz.behaviors import identifier_release_lab_units
 from job_store import db_create_job
 from models import (
@@ -665,8 +666,7 @@ def discrepancy_export():
             "skip_image_zips": skip_image_zips,
         }
 
-        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        ip = xff or (request.remote_addr or "-")
+        ip = get_client_ip()
         uploader_username = getattr(current_user, "username", None)
         uploader_user_id = getattr(current_user, "id", None)
         job_token = db_create_job(

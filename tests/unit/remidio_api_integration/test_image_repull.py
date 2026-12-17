@@ -7,10 +7,10 @@ import pytest
 from PIL import Image
 
 from models import (
-    BASE_DIR, EncounterSetImage, PatientEncounters, Project, RemidioConnection, RemidioExam, RemidioImage,
+    BASE_DIR, EncounterSetImage, PatientEncounters, Project, RemidioConnection, RemidioExam, RemidioImage, RemidioSite,
 )
 from remidio_api_integration import image_repull
-from utils.image_processing import has_default_quality_75_tables
+from utils.image_processing import _QUALITY_75_LUMINANCE, has_default_quality_75_tables
 
 
 def _photo(quality, *, with_exif=False):
@@ -31,6 +31,12 @@ def test_quality_75_signature_is_detected():
     assert has_default_quality_75_tables(_photo(75)[:4096])
     assert not has_default_quality_75_tables(_photo(95)[:4096])
     assert not has_default_quality_75_tables(b"not a jpeg")
+    # Multi-table DQT segment (table 1 chrominance first, then table 0 luminance) with fill byte before marker.
+    chrominance_table = bytes([1]) + bytes([99] * 64)
+    luminance_table = bytes([0]) + bytes(_QUALITY_75_LUMINANCE)
+    dqt_body = chrominance_table + luminance_table
+    combined_dqt = b"\xff\xd8\xff\xff\xdb" + (len(dqt_body) + 2).to_bytes(2, "big") + dqt_body + b"\xff\xd9"
+    assert has_default_quality_75_tables(combined_dqt)
 
 
 class FakeClient:
@@ -67,9 +73,13 @@ def test_damaged_file_is_replaced_losslessly_and_without_exif(tmp_path, monkeypa
 
 def test_source_that_is_itself_quality_75_is_left_alone(tmp_path):
     path = tmp_path / "a.jpg"
-    path.write_bytes(_photo(75))
+    q75 = _photo(75)
+    path.write_bytes(q75)
+    # Even when the upstream quality-75 JPEG has > 4 KB of APP1 metadata before DQT, it must still be detected.
+    large_app1 = b"\xff\xe1" + (5000 + 2).to_bytes(2, "big") + b"Exif\x00\x00" + (b"x" * 4994)
+    q75_with_large_header = q75[:2] + large_app1 + q75[2:]
     summary = image_repull.RepullSummary()
-    image_repull._repair_one(FakeClient(_photo(75)), image_repull.Candidate("img-1", path), "https://signed/1", summary)
+    image_repull._repair_one(FakeClient(q75_with_large_header), image_repull.Candidate("img-1", path), "https://signed/1", summary)
     assert summary.source_is_quality_75 == 1 and summary.replaced == 0
 
 
@@ -89,6 +99,11 @@ def test_candidates_are_damaged_files_newest_exam_first_and_database_is_untouche
         email_encrypted="e", password_encrypted="p", secret_salt="s",
     )
     db_session.add(connection)
+    db_session.flush()
+    remidio_site = RemidioSite(
+        remidio_connection_id=connection.id, remidio_site_id="S1", site_custom_identifier="SITE",
+    )
+    db_session.add(remidio_site)
     db_session.flush()
     monkeypatch.setattr(image_repull, "BASE_DIR", tmp_path)
     rows = []
@@ -110,7 +125,8 @@ def test_candidates_are_damaged_files_newest_exam_first_and_database_is_untouche
         db_session.add(image)
         db_session.flush()
         exam = RemidioExam(
-            remidio_connection_id=connection.id, remidio_exam_id=f"E{index}", site_custom_identifier="SITE",
+            remidio_connection_id=connection.id, remidio_site_id=remidio_site.id,
+            remidio_exam_id=f"E{index}", site_custom_identifier=None if index == 0 else "SITE",
             pull_source="t", exam_date=datetime(exam_day.year, exam_day.month, exam_day.day, 6, tzinfo=timezone.utc),
         )
         db_session.add(exam)
@@ -126,6 +142,7 @@ def test_candidates_are_damaged_files_newest_exam_first_and_database_is_untouche
     monkeypatch.setattr(image_repull, "get_db_session", same_session)
     summary = image_repull.repull_batch(limit_images=10, dry_run=True)
     assert summary.candidates == 2 and summary.already_ok == 1 and summary.groups == 2
+    assert summary.next_before == "2026-09-01"
 
     groups = image_repull._damaged_groups(limit_images=10, before=None, summary=image_repull.RepullSummary())
     assert [key[2] for key in groups] == [date(2026, 9, 3), date(2026, 9, 1)]  # newest first, the intact 09-02 skipped

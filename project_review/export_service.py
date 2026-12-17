@@ -444,23 +444,42 @@ def _wai_sheet_rows(ai: dict[str, list[dict]], ai_grades: list[dict] | None = No
             "derivation_reason": "ai_grade", "ai_review_status": grade["ai_review_status"],
         }
 
-    used: set[str] = set()
-    for run in ai["ai_runs"]:
-        if run["run_scope"] != "task":
-            continue
-        grades = grades_by_task.get(run["task_uuid"], [])
-        used.add(run["task_uuid"])
-        if grades:
-            image_rows.extend(grade_row(grade, run) for grade in grades)
-        else:  # no result yet (queued/failed): keep the run visible
+    task_runs = [run for run in ai["ai_runs"] if run["run_scope"] == "task"]
+    # Attach a task's AI grade to the latest succeeded run for that (task, model), or the latest run
+    # when no run is marked succeeded, so failed/retried attempts stay visible as run-only rows without
+    # duplicating the final grade on every attempt.
+    grade_owner_run_id: dict[tuple[str | None, str | None], Any] = {}
+    grade_owner_succeeded: set[tuple[str | None, str | None]] = set()
+    for run in task_runs:
+        key = (run.get("task_uuid"), run.get("ai_model"))
+        if run.get("status") in ("success", "succeeded"):
+            grade_owner_run_id[key] = run.get("run_id")
+            grade_owner_succeeded.add(key)
+        elif key not in grade_owner_succeeded:
+            grade_owner_run_id[key] = run.get("run_id")
+
+    used_grade_ids: set[int] = set()
+    for run in task_runs:
+        task_uuid = run.get("task_uuid")
+        key = (task_uuid, run.get("ai_model"))
+        matching_grades = [
+            g for g in grades_by_task.get(task_uuid, [])
+            if g.get("ai_model") in (None, run.get("ai_model")) or run.get("ai_model") is None
+        ]
+        if matching_grades and grade_owner_run_id.get(key) == run.get("run_id"):
+            for grade in matching_grades:
+                used_grade_ids.add(grade["grade_id"])
+                image_rows.append(grade_row(grade, run))
+        else:  # no result on this run (queued/failed/superseded retry): keep the run visible
             image_rows.append({
                 "run_id": run["run_id"], "encounter_uuid": run["encounter_uuid"], "image_uuid": run["image_uuid"],
                 "ai_model": run["ai_model"], "ai_model_version": run["ai_model_version"],
                 "run_status": run["status"], "error_code": run["error_code"],
             })
-    for task_uuid, grades in grades_by_task.items():
-        if task_uuid not in used:  # AI grade with no stored run (e.g. imported or backfilled)
-            image_rows.extend(grade_row(grade, None) for grade in grades)
+    for grades in grades_by_task.values():
+        for grade in grades:
+            if grade["grade_id"] not in used_grade_ids:  # AI grade with no stored run (e.g. imported or backfilled)
+                image_rows.append(grade_row(grade, None))
     return {"WAI Encounter Results": encounter_rows, "WAI Image Results": image_rows}
 
 

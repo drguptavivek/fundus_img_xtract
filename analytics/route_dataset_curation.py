@@ -13,7 +13,7 @@ from flask_login import current_user, login_required
 from sqlalchemy.orm import joinedload
 
 from auth.roles import roles_required
-from auth.utils import utcnow
+from auth.utils import get_client_ip, utcnow
 from job_store import db_create_job
 from models import (
     AIModel,
@@ -1546,8 +1546,7 @@ def dataset_export(dataset_uuid: str):
             flash("No tasks selected for export in this dataset.", "error")
             return redirect(url_for("analytics.dataset_detail", dataset_uuid=dataset_uuid))
 
-        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        ip = xff or (request.remote_addr or "-")
+        ip = get_client_ip()
         uploader_username = getattr(current_user, "username", None)
         uploader_user_id = getattr(current_user, "id", None)
         job_token = db_create_job(

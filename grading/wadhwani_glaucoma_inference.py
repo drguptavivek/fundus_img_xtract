@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from auth.roles import roles_required
+from auth.utils import get_client_ip
 from db_transaction_manager import get_db_session
 from job_store import db_create_job
 from models import Camera, Hospital, Job, JobItem, LabUnit
@@ -136,8 +137,7 @@ def wadhwani_glaucoma_inference_run():
             return redirect(url_for("grading.wadhwani_glaucoma_inference_page"))
 
         task_refs = [f"task:{task_id}" for task_id in eligible_task_ids]
-        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        ip = xff or (request.remote_addr or "-")
+        ip = get_client_ip()
         job_token = db_create_job(
             task_refs,
             [],

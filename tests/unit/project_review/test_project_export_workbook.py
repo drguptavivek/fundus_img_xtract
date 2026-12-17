@@ -175,3 +175,38 @@ def test_project_workbook_adds_wai_sheets_only_when_tables_supplied(tmp_path):
     glaucoma = img.iloc[2]
     assert glaucoma["ai_model"] == "Glaucoma" and glaucoma["run_status"] == "failed"
     assert glaucoma["mapped_grade"] == "Suspect" and glaucoma["raw_score"] == 0.83 and glaucoma["raw_label"] == "GON"
+
+
+def test_wai_sheet_rows_attaches_grade_only_to_latest_succeeded_retry_and_parses_comments_safely():
+    from project_export.stage_grading import _ai_comment_fields
+
+    assert _ai_comment_fields("AI probability: 0.85.\nPredicted class name: Glaucoma") == {
+        "ai_probability": 0.85,
+        "ai_predicted_class_name": "Glaucoma",
+    }
+    assert _ai_comment_fields("AI probability: ...\nPredicted class name: Unknown") == {
+        "ai_probability": None,
+        "ai_predicted_class_name": "Unknown",
+    }
+
+    ai = {
+        "ai_runs": [
+            {"run_scope": "task", "run_id": "10", "encounter_uuid": "enc-1", "task_uuid": "t-1",
+             "image_uuid": "img-1", "ai_model": "Glaucoma", "ai_model_version": "2",
+             "status": "failed", "error_code": "timeout"},
+            {"run_scope": "task", "run_id": "11", "encounter_uuid": "enc-1", "task_uuid": "t-1",
+             "image_uuid": "img-1", "ai_model": "Glaucoma", "ai_model_version": "2",
+             "status": "succeeded", "error_code": None},
+        ],
+        "ai_image_results": [],
+        "ai_target_results": [],
+    }
+    ai_grades = [{
+        "grade_id": 7, "task_uuid": "t-1", "encounter_uuid": "enc-1", "image_uuid": "img-1",
+        "disease": "Glaucoma", "grade_name": "Suspect", "ai_model": "Glaucoma", "ai_model_version": "2",
+        "ai_probability": 0.83, "ai_predicted_class_name": "GON", "ai_review_status": "ok",
+    }]
+    rows = export_service._wai_sheet_rows(ai, ai_grades)["WAI Image Results"]
+    assert len(rows) == 2
+    assert rows[0]["run_id"] == "10" and rows[0]["run_status"] == "failed" and "mapped_grade" not in rows[0]
+    assert rows[1]["run_id"] == "11" and rows[1]["run_status"] == "succeeded" and rows[1]["mapped_grade"] == "Suspect"

@@ -484,7 +484,7 @@ def _encounter_set_browser_detail(db: Session, user, encounter_id: int, *, no_pi
         "verified_status": encounter.encounter_verified_status or "pending",
         "referral_suggestion": encounter.referral_suggestion,
         "positive_diseases": effective_referral_positive_diseases(db, encounter),
-        "verification_edit": None if no_pii or encounter.encounter_verified_status == "verified"
+        "verification_edit": None if no_pii or encounter.encounter_verified_status in ("verified", "excluded")
         else _verification_edit_context(db, encounter),
         # Free text typed by the verifier may carry identifiers, so it is withheld from the no-PII browser.
         "verifier_observation": None if no_pii else _verifier_observation(metadata),
@@ -678,8 +678,6 @@ def _encounter_set_image_row(image: EncounterSetImage) -> dict[str, Any]:
         "remidio_image_id": _metadata_lookup(metadata, "remidio_image_id"),
         "creates_task": image.creates_task,
         "visible_to_grader": image.visible_to_grader,
-        "is_reviewed": image.is_reviewed,
-        "is_not_gradable": image.is_not_gradable,
     }
 
 

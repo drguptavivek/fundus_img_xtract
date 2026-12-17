@@ -271,7 +271,7 @@ def update_metadata(uuid):
         # left untouched (e.g. because there is no OCR report or prior AI assessment
         # to imply a value) silently fails to persist as a referral and never reaches
         # the "yes" branch below that drives task creation.
-        if manual_referral_positive_diseases and manual_referral_suggestion is None:
+        if manual_referral_positive_diseases and manual_referral_suggestion in (None, "missing"):
             manual_referral_suggestion = "yes"
 
         effective_referral_suggestion = manual_referral_suggestion or encounter.referral_suggestion
@@ -431,9 +431,9 @@ def update_metadata(uuid):
                 after_json=snapshot_encounter(db, encounter),
             ))
 
-        flash("Verification metadata updated.", "success")
         if request.headers.get("X-EncounterSet-Async") == "1":
             return jsonify({"success": True})
+        flash("Verification metadata updated.", "success")
         return redirect(url_for("verify_encounter_set.verify_encounter", uuid=encounter.uuid))
 
 

@@ -653,6 +653,11 @@
     button.disabled = true;
     const uuids = JSON.parse(button.dataset.imageUuids || '[]');
     try {
+      const editForm = document.querySelector('[data-verification-edit-form]');
+      if (editForm) {
+        say('Saving verifier fields…', false);
+        await postMetadata(editForm.action, new FormData(editForm));
+      }
       for (let i = 0; i < uuids.length; i += 1) {
         say('Marking images reviewed ' + (i + 1) + '/' + uuids.length + '…', false);
         const response = await post(button.dataset.markReviewedUrl.replace('__IMAGE__', uuids[i]));
@@ -703,6 +708,16 @@
     }).catch(function (error) {
       if (status) { status.textContent = error.message; status.className = 'small text-danger'; }
     });
+  });
+
+  document.addEventListener('change', function (event) {
+    const checkbox = event.target.closest('[data-verification-edit-form] input[name="metadata__encounter__referral_positive_diseases"]');
+    if (!checkbox || !checkbox.checked) return;
+    const form = checkbox.closest('[data-verification-edit-form]');
+    const referralSelect = form && form.querySelector('select[name="metadata__encounter__referral_suggestion"]');
+    if (referralSelect && referralSelect.value !== 'yes') {
+      referralSelect.value = 'yes';
+    }
   });
 
   document.addEventListener('change', function (event) {

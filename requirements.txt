@@ -46,7 +46,7 @@ markupsafe==3.0.3
     #   werkzeug
 marshmallow==4.3.0
     # via fundus-img-xtract
-msgpack==1.2.1
+msgpack==1.2.4
     # via fundus-img-xtract
 packaging==26.2
     # via kombu
@@ -83,5 +83,5 @@ vine==5.1.0
     #   kombu
 wcwidth==0.7.0
     # via prompt-toolkit
-werkzeug==3.1.8
+werkzeug==3.1.9
     # via flask

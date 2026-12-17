@@ -308,16 +308,18 @@ def _validate_output_mappings(db, ai_model_id: int) -> None:
 
 
 def _read_image_bytes(image: EncounterSetImage, filename: str) -> bytes:
-    s3_key = image.s3_object_key_edited if image.edited_filename and filename == image.edited_filename else image.s3_object_key
-    if image.s3_config and s3_key:
-        from utils.s3_prefix import apply_global_prefix
-        from utils.s3_storage_backends import get_s3_client
+    from object_storage.client import get_bytes
+    from object_storage.resolver import effective_object
 
-        response = get_s3_client(image.s3_config).get_object(
-            Bucket=image.s3_config.bucket_name, Key=apply_global_prefix(s3_key)
-        )
-        value = response["Body"].read()
-    else:
+    exact_orig = bool(image.edited_filename and filename != image.edited_filename)
+    eff = effective_object(image, variant="original", exact_original=exact_orig)
+    value: bytes | None = None
+    if image.s3_config and getattr(image.s3_config, "is_readable", True) and eff.can_use_cloud:
+        try:
+            value = get_bytes(image.s3_config, object_key=eff.object_key)
+        except Exception:
+            value = None
+    if value is None:
         path = BASE_DIR / image.folder_rel / filename
         if not path.exists():
             raise EncounterInferenceError("image_not_found", f"Image {image.uuid} is missing from storage.")

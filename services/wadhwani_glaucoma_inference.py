@@ -545,16 +545,19 @@ def _resolve_encounter_set_image(task: GradingTask) -> dict[str, Any]:
 
 
 def _read_direct_image_bytes(direct: DirectImageUpload, filename: str, kind: str, s3_key: str | None) -> bytes:
-    if direct.s3_config and s3_key:
-        from utils.s3_prefix import apply_global_prefix
-        from utils.s3_storage_backends import get_s3_client
+    from object_storage.client import get_bytes
+    from object_storage.resolver import effective_object
 
-        client = get_s3_client(direct.s3_config)
-        response = client.get_object(
-            Bucket=direct.s3_config.bucket_name,
-            Key=apply_global_prefix(s3_key),
-        )
-        return response["Body"].read()
+    eff = effective_object(direct, variant="original", exact_original=(kind != "edited"))
+    resolved_key = s3_key if (s3_key and not eff.must_use_local) else (eff.object_key if eff.can_use_cloud else None)
+    if direct.s3_config and getattr(direct.s3_config, "is_readable", True) and resolved_key:
+        try:
+            return get_bytes(direct.s3_config, object_key=resolved_key)
+        except Exception:
+            path = abs_from_parts(direct.folder_rel, filename, kind)
+            if path.exists():
+                return path.read_bytes()
+            raise
     path = abs_from_parts(direct.folder_rel, filename, kind)
     if not path.exists():
         raise WadhwaniInferenceError("image_not_found", f"Direct image file is missing: {path}")
@@ -562,16 +565,16 @@ def _read_direct_image_bytes(direct: DirectImageUpload, filename: str, kind: str
 
 
 def _read_encounter_image_bytes(encounter_file: EncounterFile, upload_date, s3_key: str | None) -> bytes:
-    if encounter_file.s3_config and s3_key:
-        from utils.s3_prefix import apply_global_prefix
-        from utils.s3_storage_backends import get_s3_client
+    from object_storage.client import get_bytes
 
-        client = get_s3_client(encounter_file.s3_config)
-        response = client.get_object(
-            Bucket=encounter_file.s3_config.bucket_name,
-            Key=apply_global_prefix(s3_key),
-        )
-        return response["Body"].read()
+    if encounter_file.s3_config and getattr(encounter_file.s3_config, "is_readable", True) and s3_key:
+        try:
+            return get_bytes(encounter_file.s3_config, object_key=s3_key)
+        except Exception:
+            path = IMAGE_DIR / upload_date.strftime("%Y_%m_%d") / encounter_file.filename
+            if path.exists():
+                return path.read_bytes()
+            raise
     path = IMAGE_DIR / upload_date.strftime("%Y_%m_%d") / encounter_file.filename
     if not path.exists():
         raise WadhwaniInferenceError("image_not_found", f"Encounter image file is missing: {path}")
@@ -579,16 +582,20 @@ def _read_encounter_image_bytes(encounter_file: EncounterFile, upload_date, s3_k
 
 
 def _read_encounter_set_image_bytes(image: EncounterSetImage, filename: str, s3_key: str | None) -> bytes:
-    if image.s3_config and s3_key:
-        from utils.s3_prefix import apply_global_prefix
-        from utils.s3_storage_backends import get_s3_client
+    from object_storage.client import get_bytes
+    from object_storage.resolver import effective_object
 
-        client = get_s3_client(image.s3_config)
-        response = client.get_object(
-            Bucket=image.s3_config.bucket_name,
-            Key=apply_global_prefix(s3_key),
-        )
-        return response["Body"].read()
+    exact_orig = bool(image.edited_filename and filename != image.edited_filename)
+    eff = effective_object(image, variant="original", exact_original=exact_orig)
+    resolved_key = s3_key if (s3_key and not eff.must_use_local) else (eff.object_key if eff.can_use_cloud else None)
+    if image.s3_config and getattr(image.s3_config, "is_readable", True) and resolved_key:
+        try:
+            return get_bytes(image.s3_config, object_key=resolved_key)
+        except Exception:
+            path = BASE_DIR / image.folder_rel / filename
+            if path.exists():
+                return path.read_bytes()
+            raise
     path = BASE_DIR / image.folder_rel / filename
     if not path.exists():
         raise WadhwaniInferenceError("image_not_found", f"EncounterSet image file is missing: {path}")

@@ -74,21 +74,21 @@ def read_source(source):
     if path.is_file():
         return path
     if source.s3_config_id and source.s3_key:
-        from models import S3Config
-        from utils.s3_storage_backends import get_s3_client
-        from utils.s3_prefix import apply_global_prefix
+        from object_storage.client import full_object_key, get_s3_client
+        from object_storage.resolver import resolve_read_config
         with transaction_scope() as db:
-            config=db.get(S3Config,source.s3_config_id)
+            config = resolve_read_config(db, source.s3_config_id)
             if config is None:
                 return None
-            client=get_s3_client(config)
-            bucket=config.bucket_name
-        body=client.get_object(Bucket=bucket,Key=apply_global_prefix(source.s3_key))['Body']
+            client = get_s3_client(config)
+            bucket = config.bucket_name
+            full_key = full_object_key(config, source.s3_key)
+        body = client.get_object(Bucket=bucket, Key=full_key)["Body"]
         try:
-            data=body.read(25*1024*1024+1)
+            data = body.read(25 * 1024 * 1024 + 1)
         finally:
             body.close()
-        return data if len(data)<=25*1024*1024 else None
+        return data if len(data) <= 25 * 1024 * 1024 else None
     return None
 
 

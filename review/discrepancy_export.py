@@ -924,19 +924,24 @@ def _build_task_payload(
         if row.image_uuid and not row.encounter_file_id and not row.direct_image_upload_id
     ]
     if encounter_set_uuids:
+        from object_storage.resolver import effective_object
+
         with get_db_session() as db:
-            encounter_set_images = {
-                image.uuid: (
+            encounter_set_images = {}
+            for image, encounter_uuid in (
+                db.query(EncounterSetImage, PatientEncounters.uuid)
+                .join(PatientEncounters, EncounterSetImage.patient_encounter_id == PatientEncounters.id)
+                .filter(EncounterSetImage.uuid.in_(encounter_set_uuids))
+                .all()
+            ):
+                eff = effective_object(image, variant="original")
+                encounter_set_images[image.uuid] = (
                     image.folder_rel,
                     image.edited_filename or image.original_filename,
-                    image.s3_config_id,
-                    image.s3_object_key_edited or image.s3_object_key,
+                    eff.s3_config_id if eff.can_use_cloud else None,
+                    eff.object_key if eff.can_use_cloud else None,
                     encounter_uuid,
                 )
-                for image, encounter_uuid in db.query(EncounterSetImage, PatientEncounters.uuid)
-                .join(PatientEncounters, EncounterSetImage.patient_encounter_id == PatientEncounters.id)
-                .filter(EncounterSetImage.uuid.in_(encounter_set_uuids)).all()
-            }
 
     data: List[Dict[str, Any]] = []
     for row in rows:
@@ -1404,50 +1409,56 @@ def _write_zips(
         s3_config_id = row.get("image_s3_config_id")
         s3_object_key = row.get("image_s3_object_key")
         if s3_config_id and s3_object_key and image_filename:
-            from models import S3Config
-            from utils.s3_prefix import apply_global_prefix
-            from utils.s3_storage_backends import get_s3_client
+            from object_storage.client import full_object_key, get_s3_client
+            from object_storage.resolver import resolve_read_config
 
+            config = None
             with get_db_session() as db:
-                config = db.get(S3Config, s3_config_id)
-                if config is None or not config.is_active:
-                    warnings.append(f"Task {row.get('task_id')}: S3 configuration unavailable")
-                    continue
-                client = get_s3_client(config)
-                bucket = config.bucket_name
-            try:
-                response = client.get_object(Bucket=bucket, Key=apply_global_prefix(s3_object_key))
-                file_size = int(response.get("ContentLength", 0))
-                if file_size > MAX_BYTES_PER_ZIP:
-                    warnings.append(f"Task {row.get('task_id')}: image size exceeds 200MB cap, skipped")
+                config = resolve_read_config(db, s3_config_id)
+                if config is not None:
+                    client = get_s3_client(config)
+                    bucket = config.bucket_name
+                    full_key = full_object_key(config, s3_object_key)
+            if config is not None:
+                try:
+                    response = client.get_object(Bucket=bucket, Key=full_key)
+                    file_size = int(response.get("ContentLength", 0))
+                    if file_size > MAX_BYTES_PER_ZIP:
+                        warnings.append(f"Task {row.get('task_id')}: image size exceeds 200MB cap, skipped")
+                        response["Body"].close()
+                        continue
+                    data = response["Body"].read(MAX_BYTES_PER_ZIP + 1)
                     response["Body"].close()
+                    if len(data) > MAX_BYTES_PER_ZIP:
+                        warnings.append(f"Task {row.get('task_id')}: image size exceeds 200MB cap, skipped")
+                        continue
+                    if current_zip_count >= MAX_ROWS_PER_ZIP or current_zip_bytes + len(data) > MAX_BYTES_PER_ZIP:
+                        rotate_zip()
+                    current_zip.writestr(archive_name, data)
+                    add_sidecar(row, archive_name)
+                    written_images.add(archive_name)
+                    if exported_images is not None:
+                        try:
+                            with Image.open(BytesIO(data)) as decoded:
+                                width, height = decoded.size
+                            exported_images[row["image_uuid"]] = {
+                                "file_name": archive_name, "width": width, "height": height,
+                                "zip_path": current_zip_path,
+                                "encounter_uuid": row.get("encounter_uuid"),
+                            }
+                        except Exception:
+                            warnings.append(f"Task {row.get('task_id')}: COCO image dimensions unavailable")
+                    current_zip_bytes += len(data)
+                    current_zip_count += 1
                     continue
-                data = response["Body"].read(MAX_BYTES_PER_ZIP + 1)
-                response["Body"].close()
-                if len(data) > MAX_BYTES_PER_ZIP:
-                    warnings.append(f"Task {row.get('task_id')}: image size exceeds 200MB cap, skipped")
-                    continue
-                if current_zip_count >= MAX_ROWS_PER_ZIP or current_zip_bytes + len(data) > MAX_BYTES_PER_ZIP:
-                    rotate_zip()
-                current_zip.writestr(archive_name, data)
-                add_sidecar(row, archive_name)
-                written_images.add(archive_name)
-                if exported_images is not None:
-                    try:
-                        with Image.open(BytesIO(data)) as decoded:
-                            width, height = decoded.size
-                        exported_images[row["image_uuid"]] = {
-                            "file_name": archive_name, "width": width, "height": height,
-                            "zip_path": current_zip_path,
-                            "encounter_uuid": row.get("encounter_uuid"),
-                        }
-                    except Exception:
-                        warnings.append(f"Task {row.get('task_id')}: COCO image dimensions unavailable")
-                current_zip_bytes += len(data)
-                current_zip_count += 1
-            except Exception:
-                warnings.append(f"Task {row.get('task_id')}: S3 image unavailable")
-            continue
+                except Exception:
+                    # Fall through to local disk if local copy exists.
+                    if not (image_path and image_path.exists()):
+                        warnings.append(f"Task {row.get('task_id')}: S3 image unavailable")
+                        continue
+            elif not (image_path and image_path.exists()):
+                warnings.append(f"Task {row.get('task_id')}: S3 configuration unavailable")
+                continue
         if not image_path or not image_filename:
             warnings.append(f"Task {row.get('task_id')}: missing image path")
             continue

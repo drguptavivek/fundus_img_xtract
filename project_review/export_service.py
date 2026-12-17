@@ -738,19 +738,22 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
 
 def _write_image_bundle(export_dir: Path, encounters, images, tasks, result_categories=None) -> None:
     """Zip images and annotations; with ``result_categories``, add the AI result manifest."""
+    from object_storage.resolver import effective_object
+
     encounter_uuids = {item.id: item.uuid for item in encounters}
     image_payload = []
     for image in images:
         filename = image.edited_filename or image.original_filename
         candidate = (BASE_DIR / image.folder_rel / filename).resolve()
+        eff = effective_object(image, variant="original")
         image_payload.append({
             "task_id": None,
             "image_uuid": image.uuid,
             "image_filename": _export_filename(image),
             "image_path": candidate if candidate.is_relative_to(BASE_DIR.resolve()) else None,
             "encounter_uuid": encounter_uuids[image.patient_encounter_id],
-            "image_s3_config_id": image.s3_config_id,
-            "image_s3_object_key": image.s3_object_key_edited or image.s3_object_key,
+            "image_s3_config_id": eff.s3_config_id if eff.can_use_cloud else None,
+            "image_s3_object_key": eff.object_key if eff.can_use_cloud else None,
         })
     task_rows = [{
         "task_id": task.id,

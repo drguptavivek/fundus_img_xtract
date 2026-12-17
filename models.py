@@ -2,10 +2,10 @@ import logging
 import os
 from pathlib import Path
 from urllib.parse import quote, urlparse
-from sqlalchemy import (CheckConstraint, Date, create_engine, Integer, BigInteger, String, ForeignKey, Boolean, DateTime, Text, Index, UniqueConstraint, Table, Column, Float, event, text)
+from sqlalchemy import (CheckConstraint, Date, Time, create_engine, Integer, BigInteger, String, ForeignKey, Boolean, DateTime, Text, Index, UniqueConstraint, Table, Column, Float, event, text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import sessionmaker, relationship, Mapped, mapped_column
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Optional, List
 from uuid import uuid4
 
@@ -186,25 +186,36 @@ class UserRole(Base):
 
 class S3Config(Base):
     """
-    Multi-Tenant S3-Compatible Storage Configuration
+    Global and Project-Scoped S3-Compatible Cloud Object Storage Configuration.
 
-    Each hospital can have its own S3-compatible bucket configuration.
-    - One active config per hospital (enforced by unique constraint)
-    - Provider support: R2, Hetzner, AWS, GCP, Azure, MinIO, Other
-    - Credentials encrypted with hospital-specific PyNaCl keys
-    - URL signing pepper for HMAC-based access control
-    - Auto-rotation support with timezone-aware scheduling
-    - Binary fallback policy: never (fail hard) or always (allow local)
+    - ``scope = 'global'``: available across the app; at most one is ``is_default_global = TRUE``.
+    - ``scope = 'project'``: dedicated to one ``project_id``.
+    - Provider support: AWS S3, Google Cloud Storage (HMAC), Cloudflare R2, Hetzner, MinIO, B2, Spaces, Other.
+    - Credentials encrypted with versioned ``v2:<kid>:`` HKDF-SHA256 + NaCl SecretBox.
+    - ``is_readable`` (reads) is separate from ``is_active`` (new-write eligibility) so historical objects remain readable after project storage switches.
     """
     __tablename__ = "s3_configs"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
-    # Hospital scoping (one active S3 config per hospital)
-    hospital_id: Mapped[int] = mapped_column(
-        ForeignKey("hospitals.id", ondelete="RESTRICT"),
+    # Storage scope ('global' or 'project')
+    scope: Mapped[str] = mapped_column(
+        String(20),
         nullable=False,
-        index=True
+        default="global",
+        server_default="global",
+        index=True,
+    )
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    # Legacy nullable hospital_id kept for schema compatibility
+    hospital_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hospitals.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
     )
 
     # Provider selection
@@ -212,37 +223,49 @@ class S3Config(Base):
         String(20),
         nullable=False,
         default="other",
-        server_default="other"
+        server_default="other",
     )
-    # Values: 'r2', 'hetzner', 'aws', 'gcp', 'azure', 'minio', 'other'
+    # Values: 'aws', 'gcp', 'r2', 'hetzner', 'minio', 'b2', 'spaces', 'other'
 
-    # S3-compatible storage details
+    # S3-compatible storage identity (immutable once referenced by any object)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     bucket_name: Mapped[str] = mapped_column(String(255), nullable=False)
     region: Mapped[str] = mapped_column(String(50), nullable=False)
     endpoint_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    key_prefix: Mapped[str] = mapped_column(
+        String(120),
+        nullable=False,
+        default="eyeimgmgr",
+        server_default="eyeimgmgr",
+    )
+    provider_account_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
-    # S3 addressing style: virtual (vhost/bucket.endpoint.com) or path (endpoint.com/bucket)
-    # Default: auto (let boto3 decide based on endpoint/bucket)
+    # S3 addressing style: auto, virtual, or path
     addressing_style: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         default="auto",
-        server_default="auto"
-    )  # Values: 'auto', 'virtual', 'path'
+        server_default="auto",
+    )
 
-    # Encrypted credentials (PyNaCl with hospital-specific derived key)
+    # Encrypted credentials (v2:<kid>: HKDF + SecretBox; v1: legacy compat)
     access_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     secret_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    credentials_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
 
-    # URL signing (PyNaCl encrypted)
+    # URL signing (encrypted)
     url_signing_pepper: Mapped[str] = mapped_column(Text, nullable=False)
     url_signing_pepper_previous: Mapped[str | None] = mapped_column(Text, nullable=True)
     pepper_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Auto-rotation settings
     auto_rotate_pepper: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="false")
-    rotation_time: Mapped[str | None] = mapped_column(String(8), nullable=True)  # TIME type: HH:MM:SS
+    rotation_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     rotation_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     rotation_last_run: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -250,20 +273,28 @@ class S3Config(Base):
     fallback_policy: Mapped[str] = mapped_column(
         String(10),
         nullable=False,
-        default="never",
-        server_default="never"
+        default="always",
+        server_default="always",
     )
 
-    # Local cleanup policy
+    # Local cleanup policy (always False in local-first + async cloud mirror mode)
     cleanup_local_after_s3: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         nullable=False,
-        server_default="false"
-    )  # If True, delete local files after S3 upload confirmed
+        server_default="false",
+    )
 
     # Status flags
+    is_default_global: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        server_default="false",
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True, server_default="false")
+    is_readable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, server_default="true")
+    allow_pinned_overwrites: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, server_default="true")
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True, server_default="false")
 
     # Audit fields
@@ -272,53 +303,95 @@ class S3Config(Base):
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
 
     # Relationships
-    hospital: Mapped["Hospital"] = relationship(foreign_keys=[hospital_id])
+    hospital: Mapped["Hospital | None"] = relationship(foreign_keys=[hospital_id])
+    project: Mapped["Project | None"] = relationship("Project", foreign_keys=[project_id])
     created_by: Mapped["User"] = relationship(foreign_keys=[created_by_id])
 
     __table_args__ = (
-        # Unique name per hospital
-        UniqueConstraint("hospital_id", "name", name="uq_s3_config_hospital_name"),
-        # Only one active config per hospital
-        Index("ix_s3_config_active_per_hospital", "hospital_id", unique=True,
-              postgresql_where=text("is_active = TRUE")),
-        # Check constraints
-        CheckConstraint("NOT (is_active = TRUE AND is_archived = TRUE)",
-                       name="ck_s3_config_not_active_and_archived"),
-        CheckConstraint("fallback_policy IN ('never', 'always')",
-                       name="ck_s3_config_fallback_policy"),
-        CheckConstraint("provider IN ('r2', 'hetzner', 'aws', 'gcp', 'azure', 'minio', 'other')",
-                       name="ck_s3_config_provider"),
-        CheckConstraint("addressing_style IN ('auto', 'virtual', 'path')",
-                       name="ck_s3_config_addressing_style"),
-        # Indexes
+        CheckConstraint("scope IN ('global', 'project')", name="ck_s3_config_scope"),
+        CheckConstraint(
+            "(scope = 'global' AND project_id IS NULL) OR (scope = 'project' AND project_id IS NOT NULL)",
+            name="ck_s3_config_scope_owner",
+        ),
+        CheckConstraint(
+            "NOT (is_default_global = TRUE AND (scope <> 'global' OR is_active = FALSE OR is_archived = TRUE))",
+            name="ck_s3_config_default_global_only",
+        ),
+        CheckConstraint("NOT (is_active = TRUE AND is_archived = TRUE)", name="ck_s3_config_not_active_and_archived"),
+        CheckConstraint("fallback_policy IN ('never', 'always')", name="ck_s3_config_fallback_policy"),
+        CheckConstraint(
+            "provider IN ('aws', 'gcp', 'r2', 'hetzner', 'minio', 'b2', 'spaces', 'other')",
+            name="ck_s3_config_provider",
+        ),
+        CheckConstraint("addressing_style IN ('auto', 'virtual', 'path')", name="ck_s3_config_addressing_style"),
+        Index(
+            "ix_s3_config_default_global",
+            "is_default_global",
+            unique=True,
+            postgresql_where=text("scope = 'global' AND is_default_global = TRUE"),
+        ),
+        Index(
+            "ix_s3_config_global_name",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("scope = 'global' AND is_archived = FALSE"),
+        ),
+        Index(
+            "ix_s3_config_project_name",
+            "project_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("scope = 'project' AND is_archived = FALSE"),
+        ),
         Index("ix_s3_configs_hospital_id", "hospital_id"),
-        Index("ix_s3_configs_active", "hospital_id", "is_active",
-              postgresql_where=text("is_active = TRUE")),
-        Index("ix_s3_configs_auto_rotate", "auto_rotate_pepper", "rotation_last_run",
-              postgresql_where=text("auto_rotate_pepper = TRUE")),
+        Index("ix_s3_configs_project_id", "project_id"),
+        Index(
+            "ix_s3_configs_auto_rotate",
+            "auto_rotate_pepper",
+            "rotation_last_run",
+            postgresql_where=text("auto_rotate_pepper = TRUE"),
+        ),
     )
 
 class S3SyncStatus(Base):
     """
-    S3 Sync Status Tracking
-
-    Tracks the synchronization status of files to S3 storage.
-    Supports retry logic and provides visibility into sync operations.
+    Transactional outbox & status tracker for cloud object uploads and deletes.
     """
     __tablename__ = 's3_sync_status'
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    # File reference (polymorphic - points to different tables)
+    # File reference (polymorphic; file_id is nullable for delete intents after source deletion)
     file_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
-    # Values: 'encounter_file', 'encounter_file_pdf', 'direct_upload', 'encounter_set_image'
-    file_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    file_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 
-    # S3 config reference
+    # Operation ('upload' or 'delete') and generation fencing
+    operation: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="upload",
+        server_default="upload",
+        index=True,
+    )
+    target_generation: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # Config & project references
     s3_config_id: Mapped[int | None] = mapped_column(
         ForeignKey("s3_configs.id", ondelete="SET NULL"),
         nullable=True,
-        index=True
+        index=True,
+    )
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     # Sync status
@@ -326,13 +399,13 @@ class S3SyncStatus(Base):
         String(20),
         nullable=False,
         index=True,
-        default='pending'
+        default='pending',
     )  # pending, in_progress, success, failed
 
     variant: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
-        default='original'
+        default='original',
     )  # original, thumbnail, edited, edited_thumbnail
 
     # Retry tracking
@@ -345,34 +418,51 @@ class S3SyncStatus(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utcnow,
-        nullable=False
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utcnow,
         onupdate=utcnow,
-        nullable=False
+        nullable=False,
     )
 
-    s3_config: Mapped["S3Config"] = relationship(foreign_keys=[s3_config_id])
+    s3_config: Mapped["S3Config | None"] = relationship(foreign_keys=[s3_config_id])
+    project: Mapped["Project | None"] = relationship("Project", foreign_keys=[project_id])
 
     __table_args__ = (
-        # Ensure one status record per file variant
-        UniqueConstraint('file_type', 'file_id', 'variant', name='uq_s3_sync_file_variant'),
-        # Validate status values
+        CheckConstraint("operation IN ('upload', 'delete')", name="ck_s3_sync_operation"),
         CheckConstraint(
             "status IN ('pending', 'in_progress', 'success', 'failed')",
-            name='ck_s3_sync_status'
+            name='ck_s3_sync_status',
         ),
-        # Validate variant values
         CheckConstraint(
             "variant IN ('original', 'thumbnail', 'edited', 'edited_thumbnail')",
-            name='ck_s3_sync_variant'
+            name='ck_s3_sync_variant',
         ),
-        # Indexes for dashboard queries
+        CheckConstraint(
+            "file_type IN ('encounter_file', 'encounter_file_pdf', 'direct_upload', 'encounter_set_image', 'encounter_set_attachment', 'dr_report', 'glaucoma_report', 'amd_report', 'deleted_object')",
+            name='ck_s3_sync_file_type',
+        ),
+        Index(
+            "ix_s3_sync_upload_unique",
+            "file_type",
+            "file_id",
+            "variant",
+            unique=True,
+            postgresql_where=text("operation = 'upload'"),
+        ),
+        Index(
+            "ix_s3_sync_delete_pending_unique",
+            "s3_config_id",
+            "object_key",
+            unique=True,
+            postgresql_where=text("operation = 'delete' AND status IN ('pending', 'in_progress')"),
+        ),
         Index('ix_s3_sync_status_config', 's3_config_id', 'status'),
         Index('ix_s3_sync_status_created', 's3_config_id', 'status', 'created_at'),
         Index('ix_s3_sync_file_type_id', 'file_type', 'file_id'),
+        Index('ix_s3_sync_status_project', 'project_id', 'status'),
     )
 
 class Hospital(Base):
@@ -897,7 +987,9 @@ class EncounterSetImage(Base):
     s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id"), nullable=True, index=True)
     s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for original
     s3_object_key_edited: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for edited
-    s3_object_key_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for thumbnail
+    s3_object_key_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for original thumbnail
+    s3_object_key_edited_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for edited thumbnail
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="encounter_set_images")
     project: Mapped["Project | None"] = relationship("Project")
@@ -939,6 +1031,7 @@ class EncounterFile(Base):
     s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id"), nullable=True, index=True)
     s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for image
     s3_object_key_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for thumbnail
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="encounter_files")
     lab_unit: Mapped["LabUnit"] = relationship()
@@ -971,6 +1064,7 @@ class EncounterFilePDF(Base):
     hospital_id: Mapped[int | None] = mapped_column(ForeignKey("hospitals.id"), nullable=True, index=True)
     s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id"), nullable=True, index=True)
     s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for PDF
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="encounter_file_pdfs")
     lab_unit: Mapped["LabUnit"] = relationship()
@@ -994,7 +1088,15 @@ class DiabeticRetinopathyReport(Base):
     result: Mapped[str]
     qualitative_result: Mapped[str | None] = mapped_column(nullable=True)
     report_file_name: Mapped[str | None] = mapped_column(nullable=True)
+    s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id", ondelete="RESTRICT"), nullable=True, index=True)
+    s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="dr_reports")
+    s3_config: Mapped["S3Config | None"] = relationship(foreign_keys=[s3_config_id])
+
+    __table_args__ = (
+        Index("ix_dr_reports_s3_config_uuid", "s3_config_id", "uuid"),
+    )
 
 class AMDReport(Base):
     __tablename__ = 'amd_reports'
@@ -1004,7 +1106,15 @@ class AMDReport(Base):
     result: Mapped[str | None] = mapped_column(nullable=True)
     qualitative_result: Mapped[str | None] = mapped_column(nullable=True)
     report_file_name: Mapped[str | None] = mapped_column(nullable=True)
+    s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id", ondelete="RESTRICT"), nullable=True, index=True)
+    s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="amd_reports")
+    s3_config: Mapped["S3Config | None"] = relationship(foreign_keys=[s3_config_id])
+
+    __table_args__ = (
+        Index("ix_amd_reports_s3_config_uuid", "s3_config_id", "uuid"),
+    )
 
 class GlaucomaReport(Base):
     __tablename__ = 'glaucoma_reports'
@@ -1016,7 +1126,15 @@ class GlaucomaReport(Base):
     result: Mapped[str]
     qualitative_result: Mapped[str | None] = mapped_column(nullable=True)
     report_file_name: Mapped[str | None] = mapped_column(nullable=True)
+    s3_config_id: Mapped[int | None] = mapped_column(ForeignKey("s3_configs.id", ondelete="RESTRICT"), nullable=True, index=True)
+    s3_object_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     patient_encounter: Mapped["PatientEncounters"] = relationship(back_populates="glaucoma_reports")
+    s3_config: Mapped["S3Config | None"] = relationship(foreign_keys=[s3_config_id])
+
+    __table_args__ = (
+        Index("ix_glaucoma_reports_s3_config_uuid", "s3_config_id", "uuid"),
+    )
 
 class GlaucomaResultsCleaned(Base):
     __tablename__ = 'glaucoma_results_cleaned'
@@ -1288,6 +1406,7 @@ class DirectImageUpload(Base):
     s3_object_key_edited: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for edited
     s3_object_key_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for thumbnail
     s3_object_key_edited_thumbnail: Mapped[str | None] = mapped_column(String(500), nullable=True)  # S3 object key for edited thumbnail
+    s3_sync_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
     # Relationships
@@ -3197,3 +3316,4 @@ from project_configuration.models import ProjectLabUnit  # noqa: E402,F401
 from project_sync.models import ProjectSyncGrant  # noqa: E402,F401
 from job_history.models import ArchivedJob  # noqa: E402,F401
 from encounter_sets.exclusion.models import EncounterExclusion, EncounterExclusionRequest, EncounterExclusionRow, EncounterExclusionTombstone  # noqa: E402,F401
+from object_storage.models import ProjectStorageConfig, ProjectStorageConfigEvent  # noqa: E402,F401

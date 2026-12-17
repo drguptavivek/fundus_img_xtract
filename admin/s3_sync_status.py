@@ -52,49 +52,20 @@ def _positive_query_int(
 
 @roles_required("admin")
 def s3_sync_dashboard():
-    """
-    Main S3 sync status dashboard.
-
-    Shows per-hospital sync status overview with counts and recent activity.
-    """
-    hospital_ids = _get_all_hospital_ids()
+    """Main Cloud Object Storage sync outbox dashboard across Global and Project configs."""
+    from object_storage.service import get_sync_stats, list_storage_configs, list_sync_items
 
     with transaction_scope() as db:
-        if not hospital_ids:
-            hospitals_data = []
-        else:
-            # Get hospitals with their S3 configs
-            hospitals = db.execute(
-                select(Hospital).where(Hospital.id.in_(hospital_ids)).order_by(Hospital.name)
-            ).scalars().all()
+        configs = list_storage_configs(db, include_archived=False)
+        stats = get_sync_stats(db)
+        recent = list_sync_items(db, limit=50, offset=0)
 
-            hospitals_data = []
-            for hospital in hospitals:
-                # Get S3 config for this hospital
-                s3_config = db.execute(
-                    select(S3Config).where(
-                        and_(
-                            S3Config.hospital_id == hospital.id,
-                            S3Config.is_active == True
-                        )
-                    ).order_by(S3Config.id.desc())
-                ).scalar_one_or_none()
-
-                if s3_config:
-                    # Get sync counts
-                    counts = get_sync_counts_by_hospital(hospital.id)
-
-                    hospitals_data.append({
-                        "id": hospital.id,
-                        "name": hospital.name,
-                        "s3_config_id": s3_config.id,
-                        "s3_config_name": s3_config.name,
-                        "s3_provider": s3_config.provider,
-                        "bucket_name": s3_config.bucket_name,
-                        "counts": counts,
-                    })
-
-    return render_template("admin/s3_sync_dashboard.html", hospitals=hospitals_data)
+    return render_template(
+        "admin/s3_sync_dashboard.html",
+        configs=configs,
+        stats=stats,
+        recent_items=recent["items"],
+    )
 
 
 @roles_required("admin")

@@ -1,0 +1,354 @@
+{% from "_forms.html" import csrf_field %}
+
+{% if can_manage_project_storage and project_storage_binding is defined %}
+<div class="col-12" id="project-cloud-storage-panel">
+  <h3 class="h6 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <span>Cloud Object Storage</span>
+    {% if project_storage_binding.mode == 'project_specific' %}
+      <span class="badge text-bg-primary">Project-Specific Store</span>
+    {% elif project_storage_binding.mode == 'selected_global' %}
+      <span class="badge text-bg-info">Selected Global Store</span>
+    {% elif project_storage_binding.mode == 'default_global' %}
+      <span class="badge text-bg-success">Default Global Store</span>
+    {% else %}
+      <span class="badge text-bg-secondary">Local Only (No Default Global Configured)</span>
+    {% endif %}
+  </h3>
+  <p class="small text-muted mb-2">
+    Local-first + async cloud mirror. Selecting a new storage configuration applies <strong>forward-only</strong> to objects created from that moment on; existing objects stay in their original bucket and remain readable.
+  </p>
+
+  <div class="border rounded p-3 mb-3">
+    <div class="small mb-3">
+      <strong>Effective write target:</strong>
+      {% if project_storage_binding.effective_config %}
+        <code>{{ project_storage_binding.effective_config.name }}</code>
+        ({{ project_storage_binding.effective_config.provider|upper }} ·
+        <code>{{ project_storage_binding.effective_config.bucket_name }}</code> ·
+        prefix <code>{{ project_storage_binding.effective_config.key_prefix }}</code>)
+      {% elif project_storage_binding.bound_config %}
+        <span class="text-danger fw-semibold">
+          Bound config "{{ project_storage_binding.bound_config.name }}" is inactive/archived (writes will fail closed — no silent fallback).
+        </span>
+      {% else %}
+        <span class="text-muted">
+          None
+          {% if can_configure_project %}
+            (configure a Default Global store in <a href="{{ url_for('admin.s3_configs_list') }}">Cloud Storage Admin</a>).
+          {% else %}
+            (contact a system administrator to configure a Default Global store, or add a Project-Specific store below).
+          {% endif %}
+        </span>
+      {% endif %}
+      {% if project_storage_binding.effective_from %}
+        <div class="text-muted mt-1">Effective since: {{ project_storage_binding.effective_from | user_datetime }}</div>
+      {% endif %}
+    </div>
+
+    <form method="post"
+          action="{{ url_for('fundus_api.api_put_project_storage_config', project_id=selected_project.id) }}"
+          hx-post="{{ url_for('fundus_api.api_put_project_storage_config', project_id=selected_project.id) }}"
+          hx-swap="none"
+          data-json-api-htmx
+          data-json-api-reload-url="{{ url_for('admin.upload_project_workspace', project_id=selected_project.id) }}"
+          data-json-api-reload-target="#project-detail-workspace">
+      {{ csrf_field() }}
+      <div class="row g-2 align-items-end">
+        <div class="col-md-6">
+          <label class="form-label small" for="project_storage_config_select">Storage Profile for New Objects</label>
+          <select class="form-select form-select-sm" id="project_storage_config_select" name="s3_config_id">
+            <option value="default_global" {% if not project_storage_binding.bound_config %}selected{% endif %}>
+              Inherit Default Global Storage
+            </option>
+            {% if global_storage_configs %}
+            <optgroup label="Global Storage Profiles">
+              {% for cfg in global_storage_configs if cfg.is_active %}
+              <option value="{{ cfg.id }}" {% if project_storage_binding.bound_config and project_storage_binding.bound_config.id == cfg.id %}selected{% endif %}>
+                {{ cfg.name }} ({{ cfg.provider|upper }} · {{ cfg.bucket_name }}){% if cfg.is_default_global %} ★ Default{% endif %}
+              </option>
+              {% endfor %}
+            </optgroup>
+            {% endif %}
+            {% if project_storage_configs %}
+            <optgroup label="Project-Specific Storage Profiles">
+              {% for cfg in project_storage_configs if cfg.is_active %}
+              <option value="{{ cfg.id }}" {% if project_storage_binding.bound_config and project_storage_binding.bound_config.id == cfg.id %}selected{% endif %}>
+                {{ cfg.name }} ({{ cfg.provider|upper }} · {{ cfg.bucket_name }})
+              </option>
+              {% endfor %}
+            </optgroup>
+            {% endif %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small" for="project_storage_reason">Change Reason (optional)</label>
+          <input class="form-control form-control-sm" id="project_storage_reason" name="reason" maxlength="255" placeholder="e.g., Partner institute bucket">
+        </div>
+        <div class="col-md-2">
+          <button class="btn btn-sm btn-primary w-100" type="submit">Save Binding</button>
+        </div>
+      </div>
+    </form>
+
+    {% if project_storage_configs %}
+    <div class="mt-3 pt-3 border-top">
+      <div class="small fw-semibold mb-2">Project-Specific Storage Profiles</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>Profile</th>
+              <th>Provider / Bucket</th>
+              <th>Status</th>
+              <th class="text-end">Objects</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cfg in project_storage_configs %}
+            <tr>
+              <td>
+                <div class="fw-semibold">{{ cfg.name }}</div>
+                <div class="text-muted">prefix <code>{{ cfg.key_prefix }}</code> · cred v{{ cfg.credentials_version }}</div>
+              </td>
+              <td>
+                {{ cfg.provider|upper }} · <code>{{ cfg.bucket_name }}</code>
+                <div class="text-muted">{{ cfg.region }}</div>
+              </td>
+              <td>
+                {% if cfg.is_archived %}
+                  <span class="badge text-bg-secondary">Archived (Read-Only)</span>
+                {% elif cfg.is_active %}
+                  <span class="badge text-bg-success">Active</span>
+                {% else %}
+                  <span class="badge text-bg-warning">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="text-end fw-semibold">{{ cfg.object_count }}</td>
+              <td class="text-end">
+                <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
+                  <form method="post"
+                        action="{{ url_for('fundus_api.api_test_saved_storage_config', config_id=cfg.id) }}"
+                        hx-post="{{ url_for('fundus_api.api_test_saved_storage_config', config_id=cfg.id) }}"
+                        hx-swap="none"
+                        data-json-api-htmx>
+                    {{ csrf_field() }}
+                    <button class="btn btn-xs btn-outline-secondary btn-sm py-0 px-2" type="submit">Test</button>
+                  </form>
+                  {% if not cfg.is_archived %}
+                  <form method="post"
+                        action="{{ url_for('fundus_api.api_toggle_storage_config_active', config_id=cfg.id) }}"
+                        hx-post="{{ url_for('fundus_api.api_toggle_storage_config_active', config_id=cfg.id) }}"
+                        hx-swap="none"
+                        data-json-api-htmx
+                        data-json-api-reload-url="{{ url_for('admin.upload_project_workspace', project_id=selected_project.id) }}"
+                        data-json-api-reload-target="#project-detail-workspace">
+                    {{ csrf_field() }}
+                    <button class="btn btn-sm py-0 px-2 btn-outline-warning" type="submit">
+                      {{ 'Deactivate' if cfg.is_active else 'Activate' }}
+                    </button>
+                  </form>
+                  <form method="post"
+                        action="{{ url_for('fundus_api.api_archive_storage_config', config_id=cfg.id) }}"
+                        hx-post="{{ url_for('fundus_api.api_archive_storage_config', config_id=cfg.id) }}"
+                        hx-swap="none"
+                        data-json-api-htmx
+                        data-json-api-reload-url="{{ url_for('admin.upload_project_workspace', project_id=selected_project.id) }}"
+                        data-json-api-reload-target="#project-detail-workspace">
+                    {{ csrf_field() }}
+                    <button class="btn btn-sm py-0 px-2 btn-outline-danger" type="submit">Archive</button>
+                  </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td colspan="5" class="bg-light-subtle">
+                <details>
+                  <summary class="small text-primary" style="cursor: pointer;">
+                    Edit / Rotate Credentials for {{ cfg.name }}{% if cfg.identity_locked %} (bucket/prefix locked){% endif %}
+                  </summary>
+                  <form class="mt-2"
+                        method="post"
+                        action="{{ url_for('fundus_api.api_update_storage_config', config_id=cfg.id) }}"
+                        hx-post="{{ url_for('fundus_api.api_update_storage_config', config_id=cfg.id) }}"
+                        hx-swap="none"
+                        data-json-api-htmx
+                        data-json-api-reload-url="{{ url_for('admin.upload_project_workspace', project_id=selected_project.id) }}"
+                        data-json-api-reload-target="#project-detail-workspace">
+                    {{ csrf_field() }}
+                    <div class="row g-2">
+                      <div class="col-md-4">
+                        <label class="form-label small">Profile Name</label>
+                        <input class="form-control form-control-sm" name="name" maxlength="100" value="{{ cfg.name }}" required>
+                      </div>
+                      {% if not cfg.identity_locked %}
+                      <div class="col-md-4">
+                        <label class="form-label small">Bucket Name</label>
+                        <input class="form-control form-control-sm" name="bucket_name" maxlength="63" value="{{ cfg.bucket_name }}" required>
+                      </div>
+                      <div class="col-md-4">
+                        <label class="form-label small">Region</label>
+                        <input class="form-control form-control-sm" name="region" maxlength="50" value="{{ cfg.region }}" required>
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label small">Endpoint URL</label>
+                        <input class="form-control form-control-sm" name="endpoint_url" maxlength="500" value="{{ cfg.endpoint_url or '' }}">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label small">Key Prefix</label>
+                        <input class="form-control form-control-sm" name="key_prefix" maxlength="120" value="{{ cfg.key_prefix }}">
+                      </div>
+                      {% endif %}
+                      <div class="col-md-4">
+                        <label class="form-label small">New Access Key (leave blank to keep)</label>
+                        <input class="form-control form-control-sm" name="access_key" autocomplete="off" placeholder="Optional rotation">
+                      </div>
+                      <div class="col-md-4">
+                        <label class="form-label small">New Secret Key (leave blank to keep)</label>
+                        <input class="form-control form-control-sm" type="password" name="secret_key" autocomplete="new-password" placeholder="Optional rotation">
+                      </div>
+                      <div class="col-md-4 d-flex align-items-end justify-content-end">
+                        <button class="btn btn-sm btn-primary" type="submit">Save Changes</button>
+                      </div>
+                    </div>
+                  </form>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <details class="mt-3">
+      <summary class="small fw-semibold text-primary" style="cursor: pointer;">+ Add Project-Specific Cloud Storage</summary>
+      <form class="mt-3 pt-3 border-top"
+            id="projectStorageCreateForm_{{ selected_project.id }}"
+            method="post"
+            action="{{ url_for('fundus_api.api_create_storage_config') }}"
+            hx-post="{{ url_for('fundus_api.api_create_storage_config') }}"
+            hx-swap="none"
+            data-json-api-htmx
+            data-json-api-reload-url="{{ url_for('admin.upload_project_workspace', project_id=selected_project.id) }}"
+            data-json-api-reload-target="#project-detail-workspace">
+        {{ csrf_field() }}
+        <input type="hidden" name="scope" value="project">
+        <input type="hidden" name="project_id" value="{{ selected_project.id }}">
+        <input type="hidden" name="is_active" value="on">
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label small">Profile Name</label>
+            <input class="form-control form-control-sm" name="name" maxlength="100" required placeholder="{{ selected_project.code }} Cloud Bucket">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Provider</label>
+            <select class="form-select form-select-sm" name="provider" required>
+              <option value="gcp">Google Cloud Storage (HMAC)</option>
+              <option value="aws">Amazon S3</option>
+              <option value="r2">Cloudflare R2</option>
+              <option value="hetzner">Hetzner Object Storage</option>
+              <option value="minio">MinIO</option>
+              <option value="b2">Backblaze B2</option>
+              <option value="spaces">DigitalOcean Spaces</option>
+              <option value="other">Other S3-Compatible</option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Bucket Name</label>
+            <input class="form-control form-control-sm" name="bucket_name" maxlength="63" required placeholder="project-bucket-name">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Region</label>
+            <input class="form-control form-control-sm" name="region" maxlength="50" value="auto" required placeholder="asia-south1 / auto / us-east-1">
+          </div>
+          <div class="col-md-5">
+            <label class="form-label small">Endpoint URL (optional for GCS/AWS)</label>
+            <input class="form-control form-control-sm" name="endpoint_url" maxlength="500" placeholder="https://storage.googleapis.com">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small">Addressing Style</label>
+            <select class="form-select form-select-sm" name="addressing_style">
+              <option value="auto">Auto</option>
+              <option value="path">Path</option>
+              <option value="virtual">Virtual-Hosted</option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Key Prefix</label>
+            <input class="form-control form-control-sm" name="key_prefix" maxlength="120" value="eyeimgmgr">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Access Key / HMAC Key</label>
+            <input class="form-control form-control-sm" name="access_key" autocomplete="off" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Secret Key / HMAC Secret</label>
+            <input class="form-control form-control-sm" type="password" name="secret_key" autocomplete="new-password" required>
+          </div>
+          <div class="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="bind_new_project_storage_{{ selected_project.id }}" name="bind_to_project" value="on" checked>
+              <label class="form-check-label small" for="bind_new_project_storage_{{ selected_project.id }}">
+                Bind as active storage for new objects immediately
+              </label>
+            </div>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary"
+                      type="button"
+                      hx-post="{{ url_for('fundus_api.api_test_draft_storage_config') }}"
+                      hx-include="#projectStorageCreateForm_{{ selected_project.id }}"
+                      hx-swap="none"
+                      data-json-api-htmx>
+                Test Connection
+              </button>
+              <button class="btn btn-sm btn-outline-primary" type="submit">Create Project Storage</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </details>
+
+    {% if project_storage_breakdown %}
+    <div class="mt-3 pt-3 border-top">
+      <div class="small fw-semibold mb-1">Cloud Objects Stored for This Project (By Bucket)</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle mb-0 small">
+          <thead class="table-light">
+            <tr><th>Profile</th><th>Scope</th><th>Provider</th><th>Bucket</th><th class="text-end">Objects</th></tr>
+          </thead>
+          <tbody>
+            {% for item in project_storage_breakdown %}
+            <tr>
+              <td>{{ item.name }}</td>
+              <td><span class="badge text-bg-light border">{{ item.scope }}</span></td>
+              <td>{{ item.provider|upper }}</td>
+              <td><code>{{ item.bucket_name }}</code></td>
+              <td class="text-end fw-semibold">{{ item.object_count }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if project_storage_history %}
+    <details class="mt-3">
+      <summary class="small text-muted" style="cursor: pointer;">Storage Binding History ({{ project_storage_history|length }})</summary>
+      <ul class="list-unstyled small mt-2 mb-0">
+        {% for ev in project_storage_history %}
+        <li class="py-1 border-bottom">
+          <code>{{ ev.previous_s3_config_name }}</code> &rarr; <code>{{ ev.new_s3_config_name }}</code>
+          {% if ev.reason %} · {{ ev.reason }}{% endif %}
+          <span class="text-muted">({{ ev.changed_at }})</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

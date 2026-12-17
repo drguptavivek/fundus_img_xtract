@@ -112,7 +112,7 @@
                             <td>
                                 <small class="text-muted">
                                     {% if item.sync.last_attempt_at %}
-                                    {{ item.sync.last_attempt_at|strftime('%Y-%m-%d %H:%M') }}
+                                    {{ item.sync.last_attempt_at | user_datetime('%Y-%m-%d %H:%M') }}
                                     {% else %}
                                     Never
                                     {% endif %}
@@ -176,9 +176,9 @@
                             <td>
                                 <small class="text-muted">
                                     {% if activity.last_attempt_at %}
-                                    {{ activity.last_attempt_at|strftime('%Y-%m-%d %H:%M:%S') }}
+                                    {{ activity.last_attempt_at }}
                                     {% elif activity.created_at %}
-                                    {{ activity.created_at|strftime('%Y-%m-%d %H:%M:%S') }}
+                                    {{ activity.created_at }}
                                     {% else %}
                                     -
                                     {% endif %}

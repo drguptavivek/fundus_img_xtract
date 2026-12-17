@@ -91,6 +91,20 @@ def can_manage_project_uploaders(db, user, *, project_id: int, lab_unit_id: int 
     )
 
 
+def can_manage_project_storage(db, user, *, project_id: int) -> bool:
+    """Authorize system admins and project-wide Project Admins for project cloud storage.
+
+    Cloud storage bindings apply to the entire project going forward, so site/lab-scoped
+    Project Admins cannot change whole-project storage targets or credentials.
+    """
+    if not getattr(user, "is_authenticated", True):
+        return False
+    context = access_context(db, user)
+    if admin_scope(context).allowed:
+        return True
+    return project_wide_scope(context, {PROJECT_ADMIN}, project_id).allowed
+
+
 def can_run_wai(db, user, *, project_id: int, lab_unit_id: int | None = None) -> bool:
     return _allowed(
         db,
@@ -196,6 +210,7 @@ class ProjectCapabilities:
     can_browse_pii: bool
     can_manage_access: bool
     can_manage_uploaders: bool
+    can_manage_storage: bool
     can_run_wai: bool
     can_view_wai_results: bool
     can_verify_direct_images: bool
@@ -224,6 +239,7 @@ def project_capabilities(db, *, user, project_id: int) -> ProjectCapabilities:
         can_browse_pii=can_browse_project_pii(db, user, project_id=project_id),
         can_manage_access=can_manage_project_access(db, user, project_id=project_id),
         can_manage_uploaders=can_manage_project_uploaders(db, user, project_id=project_id),
+        can_manage_storage=can_manage_project_storage(db, user, project_id=project_id),
         can_run_wai=can_run_wai(db, user, project_id=project_id),
         can_view_wai_results=can_view_wai_results(db, user, project_id=project_id),
         can_verify_direct_images=can_verify_direct_images(db, user, project_id=project_id),

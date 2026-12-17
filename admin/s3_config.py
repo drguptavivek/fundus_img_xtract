@@ -23,7 +23,7 @@ from utils.s3_validation import (
 )
 from utils.s3_storage_backends import get_s3_client, check_s3_object_exists
 from db_transaction_manager import get_db_session
-from models import S3Config, Hospital, EncounterFile, EncounterFilePDF
+from models import S3Config, Hospital, Project, EncounterFile, EncounterFilePDF
 
 logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger('security.audit')
@@ -37,16 +37,12 @@ def _check_s3_config_access(s3_config: S3Config, user_hospitals: list[int]) -> b
     """
     Check if user can access S3 config.
 
-    Routes are admin-only. This check only rejects orphaned or invalid hospital
-    lineage; it is not an alternative authorization path.
-
-    Args:
-        s3_config: S3Config instance
-        user_hospitals: List of hospital IDs user belongs to
-
-    Returns:
-        True if user can access config, False otherwise
+    Routes are admin-only. Global and project-scoped configs have ``hospital_id=None``
+    and are accessible to system admins; legacy hospital-scoped rows validate their
+    hospital lineage.
     """
+    if s3_config.hospital_id is None and s3_config.scope in ("global", "project"):
+        return _is_system_admin()
     if not user_hospitals:
         return False
 
@@ -95,27 +91,16 @@ def _existing_hospital_id(raw_value: str) -> int:
 @roles_required("admin")
 def s3_configs_list():
     """
-    List S3 configurations (renders page template, data loaded via API).
+    List Cloud Object Storage configurations (renders page template, data loaded via /api/object-storage/configs).
     """
-    # Get hospitals for the modal - convert to dict for JSON serialization
     with get_db_session() as db:
-        user_hospitals = _get_user_hospitals()
-
-        if not user_hospitals:
-            hospitals_list = []
-        else:
-            hospitals = db.execute(
-                select(Hospital)
-                .where(Hospital.id.in_(user_hospitals))
-                .order_by(Hospital.name)
-            ).scalars().all()
-            hospitals_list = [{'id': h.id, 'name': h.name} for h in hospitals]
+        projects = db.execute(select(Project).order_by(Project.title)).scalars().all()
+        projects_list = [{"id": p.id, "title": p.title, "code": p.code} for p in projects]
 
     return render_template(
         "admin/s3_configs.html",
-        configs_by_hospital={},  # Empty, data loaded via JS
-        user_hospitals=hospitals_list,
-        is_master_admin=_is_system_admin()
+        projects=projects_list,
+        is_master_admin=_is_system_admin(),
     )
 
 
@@ -426,20 +411,21 @@ def s3_config_edit(s3_config_id: int):
                 flash(f"Failed to update S3 config: {e}", "danger")
 
         # GET request
-        hospital = db.query(Hospital).get(s3_config.hospital_id)
+        from object_storage.service import count_objects_breakdown_for_config
+
+        breakdown = count_objects_breakdown_for_config(db, s3_config.id)
+        obj_count = sum(breakdown.values())
+        hospital = db.get(Hospital, s3_config.hospital_id) if s3_config.hospital_id else None
 
         return render_template(
             "admin/s3_config_edit.html",
             s3_config=s3_config,
             hospital=hospital,
+            object_count=obj_count,
+            object_breakdown=breakdown,
+            identity_locked=obj_count > 0,
             form_data={},
-            providers=["r2", "hetzner", "aws", "gcp", "azure", "minio", "other"],
-            common_timezones=[
-                "Asia/Kolkata", "UTC", "America/New_York", "America/Chicago",
-                "America/Los_Angeles", "Europe/London", "Europe/Paris",
-                "Asia/Tokyo", "Asia/Shanghai", "Asia/Singapore"
-            ],
-            is_master_admin=is_master
+            is_master_admin=is_master,
         )
 
 

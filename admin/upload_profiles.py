@@ -9,7 +9,11 @@ from sqlalchemy.orm import selectinload
 from auth.roles import roles_required
 from data_authorization.exceptions import ProjectAuthorizationError
 from data_authorization.models import LAB_UNIT_SCOPE, PROJECT_SCOPE
-from authz.project_access import can_manage_project_access, can_manage_project_uploaders
+from authz.project_access import (
+    can_manage_project_access,
+    can_manage_project_storage,
+    can_manage_project_uploaders,
+)
 from authz.project_roles import PROJECT_ASSIGNABLE_ROLES, PROJECT_OPERATIONAL_ROLES
 from data_authorization.service import list_project_role_grants
 from db_transaction_manager import transaction_scope
@@ -359,9 +363,13 @@ def upload_project_workspace(project_id: int):
         if not selected_project:
             return render_template("admin/partials/project_detail_panel.html", selected_project=None), 404
         context["selected_project"] = selected_project
+        can_manage_storage = can_manage_project_storage(
+            db, current_user, project_id=project_id
+        )
         context["can_configure_project"] = current_user.has_role("admin")
         context["can_manage_access"] = can_manage_access
         context["can_manage_uploaders"] = can_manage_uploaders
+        context["can_manage_project_storage"] = can_manage_storage
         context["configuration_lab_units"] = db.execute(
             select(LabUnit).options(selectinload(LabUnit.hospital)).order_by(LabUnit.hospital_id, LabUnit.name)
         ).scalars().all()
@@ -403,6 +411,10 @@ def upload_project_workspace(project_id: int):
         context.update(project_manual_workflow_context(db, project_id))
         context["dr_dme_encounter_workflow"] = encounter_workflow_context(db, project_id)
         context.update(iitk_service.project_connection_context(db, project_id))
+        if can_manage_storage:
+            from object_storage.service import project_storage_panel_context
+
+            context.update(project_storage_panel_context(db, project_id))
         context["grading_allocation_state"] = grading_allocation_service.get_project_allocation_state(
             current_user.id,
             project_id,

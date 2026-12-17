@@ -1,162 +1,126 @@
 {% extends "base.html" %}
-{% block title %}S3 Sync Status Dashboard{% endblock %}
-
-{% block extra_styles %}
-<style>
-.sync-card {
-    transition: transform 0.2s, box-shadow 0.2s;
-}
-.sync-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-}
-.status-badge {
-    font-size: 0.75rem;
-    padding: 0.25rem 0.5rem;
-}
-.count-number {
-    font-size: 1.5rem;
-    font-weight: bold;
-}
-.s3-provider-icon {
-    width: 20px;
-    height: 20px;
-}
-</style>
-{% endblock %}
+{% block title %}Cloud Object Storage Sync Outbox{% endblock %}
 
 {% block content %}
 <div class="container-fluid py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h1 class="h3 mb-0">
-                <i class="fas fa-sync-alt me-2"></i>S3 Sync Status Dashboard
-            </h1>
-            <p class="text-muted mb-0">Monitor and manage S3 synchronization status across hospitals</p>
-        </div>
-        <button class="btn btn-outline-primary" onclick="refreshDashboard()">
-            <i class="fas fa-refresh"></i> Refresh
-        </button>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+      <h1 class="h4 mb-0">Cloud Object Storage Sync Outbox</h1>
+      <small class="text-muted">Monitor pending, in-progress, completed, and failed uploads/deletes across Global and Project buckets</small>
     </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('admin.s3_configs_list') }}">Manage Storage Configs</a>
+      <button type="button" class="btn btn-outline-warning btn-sm" id="btnRetryAllFailed">Retry All Failed</button>
+      <button type="button" class="btn btn-outline-primary btn-sm" onclick="window.location.reload()">Refresh</button>
+    </div>
+  </div>
 
-    {% if not hospitals %}
-    <div class="alert alert-info">
-        <i class="fas fa-info-circle me-2"></i>
-        No hospitals with S3 configuration found.
-    </div>
-    {% else %}
-    <div class="row" id="hospitalsContainer">
-        {% for hospital in hospitals %}
-        <div class="col-lg-6 col-xl-4 mb-4">
-            <div class="card sync-card h-100">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong>{{ hospital.name }}</strong>
-                        <br>
-                        <small class="text-muted">{{ hospital.s3_config_name }}</small>
-                    </div>
-                    <div class="text-end">
-                        <span class="badge bg-secondary">
-                            {{ hospital.s3_provider.upper() }}
-                        </span>
-                    </div>
-                </div>
-                <div class="card-body">
-                    <div class="row text-center">
-                        <div class="col-3">
-                            <div class="count-number text-warning">{{ hospital.counts.pending }}</div>
-                            <small class="text-muted">Pending</small>
-                        </div>
-                        <div class="col-3">
-                            <div class="count-number text-primary">{{ hospital.counts.in_progress }}</div>
-                            <small class="text-muted">In Progress</small>
-                        </div>
-                        <div class="col-3">
-                            <div class="count-number text-success">{{ hospital.counts.success }}</div>
-                            <small class="text-muted">Success</small>
-                        </div>
-                        <div class="col-3">
-                            <div class="count-number text-danger">{{ hospital.counts.failed }}</div>
-                            <small class="text-muted">Failed</small>
-                        </div>
-                    </div>
-                    <hr>
-                    <div class="d-flex justify-content-between align-items-center">
-                        <small class="text-muted">
-                            <i class="fas fa-database me-1"></i>
-                            {{ hospital.bucket_name }}
-                        </small>
-                        <a href="{{ url_for('admin.s3_sync_hospital_detail', hospital_id=hospital.id) }}"
-                           class="btn btn-sm btn-outline-primary">
-                            <i class="fas fa-chart-line me-1"></i> Details
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
+  <div id="syncAlert" class="alert d-none"></div>
 
-    <!-- Summary Stats -->
-    <div class="row mt-4">
-        <div class="col-12">
-            <div class="card">
-                <div class="card-header">
-                    <strong><i class="fas fa-chart-pie me-2"></i>Overall Summary</strong>
-                </div>
-                <div class="card-body">
-                    <div class="row text-center" id="summaryStats">
-                        <div class="col-md-3 col-6 mb-3">
-                            <h4 class="text-warning" id="totalPending">-</h4>
-                            <small class="text-muted">Pending Sync</small>
-                        </div>
-                        <div class="col-md-3 col-6 mb-3">
-                            <h4 class="text-primary" id="totalInProgress">-</h4>
-                            <small class="text-muted">In Progress</small>
-                        </div>
-                        <div class="col-md-3 col-6 mb-3">
-                            <h4 class="text-success" id="totalSuccess">-</h4>
-                            <small class="text-muted">Successfully Synced</small>
-                        </div>
-                        <div class="col-md-3 col-6 mb-3">
-                            <h4 class="text-danger" id="totalFailed">-</h4>
-                            <small class="text-muted">Failed Syncs</small>
-                        </div>
-                    </div>
-                </div>
-            </div>
+  <div class="row g-3 mb-4 text-center">
+    <div class="col-md-3 col-6"><div class="card"><div class="card-body"><div class="h4 text-warning mb-0">{{ stats.totals.pending }}</div><small class="text-muted">Pending</small></div></div></div>
+    <div class="col-md-3 col-6"><div class="card"><div class="card-body"><div class="h4 text-primary mb-0">{{ stats.totals.in_progress }}</div><small class="text-muted">In Progress</small></div></div></div>
+    <div class="col-md-3 col-6"><div class="card"><div class="card-body"><div class="h4 text-success mb-0">{{ stats.totals.success }}</div><small class="text-muted">Synced</small></div></div></div>
+    <div class="col-md-3 col-6"><div class="card"><div class="card-body"><div class="h4 text-danger mb-0">{{ stats.totals.failed }}</div><small class="text-muted">Failed</small></div></div></div>
+  </div>
+
+  {% if configs %}
+  <div class="row g-3 mb-4">
+    {% for cfg in configs %}
+    {% set cstats = stats.by_config.get(cfg.id|string, {'pending': 0, 'in_progress': 0, 'success': 0, 'failed': 0}) %}
+    <div class="col-md-6 col-xl-4">
+      <div class="card h-100 shadow-sm">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <div>
+            <strong>{{ cfg.name }}</strong>
+            <div class="small text-muted">{{ cfg.scope|upper }} · {{ cfg.provider|upper }} · <code>{{ cfg.bucket_name }}</code></div>
+          </div>
+          {% if cfg.is_default_global %}<span class="badge text-bg-warning text-dark">★ Default</span>{% endif %}
         </div>
+        <div class="card-body">
+          <div class="row text-center small">
+            <div class="col-3"><div class="fw-bold text-warning">{{ cstats.pending }}</div>Pending</div>
+            <div class="col-3"><div class="fw-bold text-primary">{{ cstats.in_progress }}</div>Running</div>
+            <div class="col-3"><div class="fw-bold text-success">{{ cstats.success }}</div>Synced</div>
+            <div class="col-3"><div class="fw-bold text-danger">{{ cstats.failed }}</div>Failed</div>
+          </div>
+        </div>
+      </div>
     </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="alert alert-info">No cloud storage configurations yet. <a href="{{ url_for('admin.s3_configs_list') }}">Create one</a> to start mirroring.</div>
+  {% endif %}
+
+  <div class="card shadow-sm">
+    <div class="card-header"><strong>Recent Outbox Items (Latest {{ recent_items|length }})</strong></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle mb-0 small">
+        <thead class="table-light">
+          <tr><th>ID</th><th>Op</th><th>Type</th><th>File ID</th><th>Variant</th><th>Status</th><th>Attempts</th><th>Error</th><th>Updated</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for item in recent_items %}
+          <tr>
+            <td>{{ item.id }}</td>
+            <td><span class="badge text-bg-light border">{{ item.operation }}</span></td>
+            <td>{{ item.file_type }}</td>
+            <td>{{ item.file_id or '-' }}</td>
+            <td>{{ item.variant }}</td>
+            <td>
+              <span class="badge text-bg-{{ 'success' if item.status == 'success' else ('danger' if item.status == 'failed' else ('primary' if item.status == 'in_progress' else 'warning')) }}">{{ item.status }}</span>
+            </td>
+            <td>{{ item.attempt_count }}</td>
+            <td class="text-danger text-truncate" style="max-width: 260px;" title="{{ item.last_error or '' }}">{{ item.last_error or '-' }}</td>
+            <td class="text-muted">{{ item.updated_at or '-' }}</td>
+            <td>
+              {% if item.status == 'failed' %}
+              <button type="button" class="btn btn-sm btn-outline-primary py-0" data-retry-id="{{ item.id }}">Retry</button>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="10" class="text-center text-muted py-4">No sync outbox items recorded yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
-{% block extra_scripts %}
 <script>
-function refreshDashboard() {
-    location.reload();
-}
-
-// Calculate and display summary stats
-document.addEventListener('DOMContentLoaded', function() {
-    const hospitalCards = document.querySelectorAll('.sync-card');
-    let totalPending = 0, totalInProgress = 0, totalSuccess = 0, totalFailed = 0;
-
-    hospitalCards.forEach(card => {
-        const counts = card.querySelector('.card-body');
-        totalPending += parseInt(counts.querySelector('.text-warning').textContent) || 0;
-        totalInProgress += parseInt(counts.querySelector('.text-primary').textContent) || 0;
-        totalSuccess += parseInt(counts.querySelector('.text-success').textContent) || 0;
-        totalFailed += parseInt(counts.querySelector('.text-danger').textContent) || 0;
-    });
-
-    document.getElementById('totalPending').textContent = totalPending;
-    document.getElementById('totalInProgress').textContent = totalInProgress;
-    document.getElementById('totalSuccess').textContent = totalSuccess;
-    document.getElementById('totalFailed').textContent = totalFailed;
-});
-
-// Auto-refresh every 30 seconds
-setInterval(refreshDashboard, 30000);
+(function () {
+  const csrf = () => (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  const alertEl = document.getElementById('syncAlert');
+  function showAlert(msg, kind) {
+    alertEl.className = 'alert alert-' + (kind || 'info');
+    alertEl.textContent = msg;
+    alertEl.classList.remove('d-none');
+  }
+  async function postJson(url) {
+    const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: '{}', credentials: 'same-origin' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.success === false) throw new Error(data.message || 'Retry failed');
+    return data;
+  }
+  document.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-retry-id]');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      const data = await postJson('/api/object-storage/sync/' + btn.dataset.retryId + '/retry');
+      showAlert(data.message, 'success');
+      setTimeout(() => window.location.reload(), 500);
+    } catch (err) { showAlert(err.message, 'danger'); btn.disabled = false; }
+  });
+  document.getElementById('btnRetryAllFailed').addEventListener('click', async () => {
+    try {
+      const data = await postJson('/api/object-storage/sync/retry-all-failed');
+      showAlert(data.message, 'success');
+      setTimeout(() => window.location.reload(), 500);
+    } catch (err) { showAlert(err.message, 'danger'); }
+  });
+})();
 </script>
-{% endblock %}
 {% endblock %}

@@ -101,7 +101,7 @@ def test_queue_includes_unverified_and_deep_links_first_missing_eye(legacy, auth
     assert page.status_code == 200 and b'data-metadata-url' not in page.data
     assert b'Remidio DR report' in page.data
     assert b'id="legacy-reports"' not in page.data and b'id="legacy-disease"' not in page.data
-    assert b'-pending-v4' in page.data
+    assert b'-pending-v5' in page.data
     assert b'id="legacy-missing-eyes"' not in page.data
     assert b'<option value="both">Either DR/DME or glaucoma</option>' in page.data
 

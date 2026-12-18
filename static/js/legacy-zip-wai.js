@@ -42,6 +42,7 @@
       presence(cells[5], row.has_dr_report); presence(cells[6], row.has_wai_dr_result);
       presence(cells[7], row.has_glaucoma_report); presence(cells[8], row.has_wai_glaucoma_result);
       cells[9].textContent = `Total images: ${row.image_count} / Missing OD/OS: ${row.ambiguous_image_count}`;
+      if (row.excluded_image_count) cells[9].append(` / Excluded: ${row.excluded_image_count}`);
       const ready = needed.filter(w => row.workflows[w].eligible && !['queued', 'presigning', 'uploading', 'submitting', 'processing', 'running'].includes(row.workflows[w].status));
       if (ready.length) {
         const submit = document.createElement('button'); submit.type = 'button';

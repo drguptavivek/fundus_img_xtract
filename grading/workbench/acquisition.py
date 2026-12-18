@@ -25,7 +25,7 @@ from .queue import (
 )
 from .sessions import expire_stale, issue_token, new_session_times
 from .revisions import is_user_eligible_for_revision
-from tasks.lineage import valid_task_lineage
+from tasks.lineage import source_available_for_new_grading, valid_task_lineage
 
 
 VALID_SLOTS = {"resident", "resident2", "arbitrator"}
@@ -81,7 +81,7 @@ def acquire_task(db, *, user_id: int, task_uuid: str, role_slot: str):
     _assert_no_active_session(db, user_id=user_id, role_slot=role_slot)
     candidate = (
         db.query(GradingTask)
-        .filter(GradingTask.uuid == task_uuid, valid_task_lineage())
+        .filter(GradingTask.uuid == task_uuid, valid_task_lineage(), source_available_for_new_grading())
         .with_for_update()
         .first()
     )
@@ -279,6 +279,8 @@ def _lease_candidate(
     )
     if candidate is None:
         raise WorkbenchAccessDenied("The grading task has incomplete or inconsistent source lineage.")
+    if candidate.encounter_file is not None and candidate.encounter_file.is_not_gradable:
+        raise NoEligibleWork("The legacy ZIP image was marked ungradable.")
     if target_override is None:
         tasks, workflow = _target_group(db, candidate=candidate, user_id=user_id, role_slot=effective_slot)
     else:

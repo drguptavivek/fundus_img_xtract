@@ -1,8 +1,11 @@
 """Manual legacy ZIP WAI API; see docs/API/remote-inference/legacy-zips.md."""
-from flask import jsonify, request, url_for
+from dataclasses import asdict
+
+from flask import flash, jsonify, redirect, request, url_for
 from flask_login import current_user, login_required
 
 from remote_inference.legacy_zip import service
+from db_transaction_manager import transaction_scope
 from . import api_bp
 
 
@@ -60,6 +63,34 @@ def legacy_zip_verification_patient_metadata(encounter_id):
         return jsonify(success=True)
     except service.LegacyError as exc:
         return _error(exc)
+
+
+@api_bp.route('/verification/legacy-zips/encounters/<int:encounter_id>/images/<int:image_id>', methods=['GET', 'PATCH', 'POST'])
+@login_required
+def legacy_zip_verification_image(encounter_id, image_id):
+    from remote_inference.legacy_zip import verification
+
+    try:
+        with transaction_scope() as db:
+            if request.method == 'GET':
+                review, wai = verification.read_image_review(
+                    db, user_id=current_user.id, encounter_id=encounter_id, image_id=image_id,
+                )
+                return jsonify(success=True, review=review.to_dict(), wai=asdict(wai))
+            payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+            review = verification.save_image_review(
+                db, user_id=current_user.id, encounter_id=encounter_id, image_id=image_id,
+                review=verification.ImageReview.parse(payload),
+            )
+    except service.LegacyError as exc:
+        if request.method != 'POST' or request.is_json or exc.status == 404:
+            return _error(exc)
+        flash(str(exc), 'danger')
+    else:
+        if request.method == 'PATCH' or request.is_json:
+            return jsonify(success=True, review=review.to_dict())
+        flash('Image review saved.', 'success')
+    return redirect(url_for('verify_remedio.verify_edit', encounter_id=encounter_id, image_id=image_id), code=303)
 
 
 @api_bp.post('/remote-inference/legacy-zips/jobs')

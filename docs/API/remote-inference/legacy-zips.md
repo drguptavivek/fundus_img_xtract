@@ -25,8 +25,9 @@ empty/error pages disable submission, and outdated filter responses are ignored.
 Returning from another browser window does not refresh the queue; filter changes
 and the Load encounters button refresh it. Rows display MRN and compact image/eye
 counts, with a Lab-only column and four Present/Absent report/result columns.
-Status is one `Total images: N / Missing OD/OS: M` line, without per-image UUIDs
-or repeated per-workflow messages. Patient details remain read-only.
+Status lists total images, images missing OD/OS, and exclusions when present.
+Excluded images stay in the total and are omitted from the missing-label count
+and WAI image selection. Patient details remain read-only here.
 Each ready ZIP row has a Submit button calling the existing manual job API with
 only that encounter and its selected ready unfinished workflows; completed,
 active and ineligible workflows are omitted. The existing session/CSRF and
@@ -304,3 +305,49 @@ grading-task lineage. Populated conflicting child scope, project-owned children,
 out-of-scope parents and incomplete parent lineage remain rejected. Non-ZIP
 verification retains its complete child-lineage requirement. This makes the old
 NULL-hospital ZIP images visible/editable without changing any stored scope IDs.
+
+## Review a legacy ZIP image
+
+The encounter editor at `/verify_remedio/edit/<encounter_id>?image_id=<image_id>`
+shows laterality, fundus field, referral or image-positive status, and the
+verifier's observation. To omit an unusable image, select **Exclude image as
+ungradable** and save a reason. To reverse the decision, select **Include image**
+and save the corrected tags. A restored image with missing tags returns the
+encounter to pending verification. Excluded images remain in the editor and
+are ignored by the missing-tag check, both WAI submissions, and new grading
+assignments. Existing grades and provider results remain available.
+
+The editor displays the latest encounter DR/DME run and the primary result for
+each submitted eye, the selected image's DR/DME evidence when present, and its
+glaucoma result. Glaucoma coverage counts eligible labeled images with an AI
+grade. These results remain tied to the image and eye recorded in the provider
+run.
+
+### `GET|PATCH /api/verification/legacy-zips/encounters/<encounter_id>/images/<image_id>`
+
+Requires a logged-in session and legacy ZIP verification scope. Administrators
+can review classical ZIPs. Local administrators and data managers are
+hospital-scoped. Uploaders and optometrists need an assigned lab. The image
+must belong to the specified project-less ZIP encounter and match its lab
+and hospital lineage. The browser form can also POST to the same URL using
+`csrf_token`. JSON mutations require `X-CSRFToken`.
+
+- `GET` returns `{"success": true, "review": {...}, "wai": {...}}`.
+  `wai` contains `dr_dme_status`, per-eye `eye_results`, optional
+  `image_result`, `glaucoma_status`, `glaucoma_result`, and coverage counts.
+- `PATCH` saves the full review and returns `{"success": true, "review": {...}}`.
+  The successful browser form redirects to the edited image.
+- `400` indicates an invalid review. `side` accepts blank, `right`, `left`, or
+  `cannot_tell`. `centering` accepts blank, `macula`, `disk`, or `cannot_tell`.
+  `referral` accepts `yes`, `no`, or `missing`. `observation` and `reason` allow
+  at most 2,000 characters. `disposition` accepts `included` or `excluded`, with
+  a nonblank `reason` required for exclusion.
+- `404` indicates a missing or out-of-scope encounter or image. `409` indicates
+  queued or processing WAI work for the encounter. Retry the edit after it
+  finishes.
+
+```bash
+curl -X PATCH -b cookies.txt -H 'X-CSRFToken: <token>' -H 'Content-Type: application/json' \
+  -d '{"side":"","centering":"","referral":"missing","observation":"","disposition":"excluded","reason":"Non-fundus image"}' \
+  'https://<host>/api/verification/legacy-zips/encounters/<encounter_id>/images/<image_id>'
+```

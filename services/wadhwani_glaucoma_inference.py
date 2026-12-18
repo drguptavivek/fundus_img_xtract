@@ -326,6 +326,8 @@ def _load_task(db, task_id: int) -> GradingTask:
         raise WadhwaniInferenceError("task_not_found", f"Task {task_id} was not found.")
     if not task.disease or task.disease.name != "Glaucoma":
         raise WadhwaniInferenceError("not_glaucoma_task", "Wadhwani inference supports only glaucoma tasks.")
+    if task.encounter_file is not None and task.encounter_file.is_not_gradable:
+        raise WadhwaniInferenceError("image_excluded", "This legacy ZIP image was marked ungradable.")
     if (
         task.patient_encounter_id
         and task.encounter_file_id is None

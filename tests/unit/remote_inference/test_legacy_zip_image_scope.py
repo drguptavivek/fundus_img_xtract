@@ -6,7 +6,7 @@ from remote_inference.legacy_zip.images import select_images
 
 
 def encounter(lab=7,hospital=9,image_lab=7,image_hospital=None):
-    image=SimpleNamespace(id=1,uuid='image-1',project_id=None,lab_unit_id=image_lab,hospital_id=image_hospital,eye_side='right',filename='image.jpg')
+    image=SimpleNamespace(id=1,uuid='image-1',project_id=None,lab_unit_id=image_lab,hospital_id=image_hospital,eye_side='right',filename='image.jpg',is_not_gradable=False)
     return SimpleNamespace(encounter_verified_status='verified',zip_file_id=1,project_id=None,is_set_based=False,lab_unit_id=lab,lab_unit=SimpleNamespace(hospital_id=hospital) if lab else None,encounter_files=[image])
 
 

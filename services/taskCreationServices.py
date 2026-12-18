@@ -260,6 +260,8 @@ def _ensure_task_with_db(db: OrmSession, image_uuid: str, disease_id: int) -> Gr
         ef = db.get(EncounterFile, image_id)
         if getattr(ef, 'is_locked', False):
             raise PermissionError('Image is locked')
+        if ef and ef.is_not_gradable:
+            raise PermissionError('Legacy ZIP image is marked ungradable')
     if not _is_verified_for_disease(db, kind, image_id, disease_id):
         raise PermissionError('Image not verified for this disease')
     task = create_or_get_task(db, kind=kind, image_id=image_id, disease_id=disease_id, lab_unit_id=lab_unit_id)

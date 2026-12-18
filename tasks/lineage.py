@@ -13,6 +13,14 @@ from models import (
 )
 
 
+def source_available_for_new_grading(task=GradingTask):
+    """Keep excluded legacy images out of new work while retaining task history."""
+    return ~exists(select(1).select_from(EncounterFile).correlate(task).where(
+        EncounterFile.id == task.encounter_file_id,
+        EncounterFile.is_not_gradable.is_(True),
+    ))
+
+
 def valid_task_lineage(task=GradingTask):
     """Require exactly one complete source whose scope agrees with the task."""
     task_lab = aliased(LabUnit)

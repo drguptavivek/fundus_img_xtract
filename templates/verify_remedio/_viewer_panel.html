@@ -5,6 +5,9 @@
     {% include "partials/_viewer_card.html" with context %}
   </div>
   <div class="col-12 col-lg-4">
+    {% if encounter.zip_file_id and not encounter.is_set_based %}
+      {% include "verify_remedio/_legacy_image_review.html" %}
+    {% else %}
     <div class="card shadow-sm h-100">
       <div class="card-header"><strong>Image Tags</strong></div>
       <div class="card-body d-flex flex-column gap-2">
@@ -38,5 +41,6 @@
         </form>
       </div>
     </div>
+    {% endif %}
   </div>
 </div>

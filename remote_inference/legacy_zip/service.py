@@ -129,6 +129,7 @@ class Candidate:
     review_image_id: int | None = None
     has_wai_dr_result: bool = False
     has_wai_glaucoma_result: bool = False
+    excluded_image_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -236,7 +237,10 @@ def status_clause(models, workflow, status):
             return runs.where(EncounterAIInferenceRun.status == 'failed').exists()
         return ~runs.exists()
     graded = select(Grade.id).join(GradingTask, GradingTask.id == Grade.task_id).where(GradingTask.encounter_file_id == EncounterFile.id, Grade.ai_model_id == model.ai_model_id, Grade.role_slot == 'ai').correlate(EncounterFile).exists()
-    files = select(EncounterFile.id).where(EncounterFile.patient_encounter_id == PatientEncounters.id, _labelled_eye_clause()).correlate(PatientEncounters)
+    files = select(EncounterFile.id).where(
+        EncounterFile.patient_encounter_id == PatientEncounters.id,
+        EncounterFile.is_not_gradable.is_(False), _labelled_eye_clause(),
+    ).correlate(PatientEncounters)
     missing = files.where(~graded).exists()
     failures = select(AIInferenceRun.id).join(GradingTask, GradingTask.id == AIInferenceRun.task_id).where(GradingTask.encounter_file_id == EncounterFile.id, AIInferenceRun.ai_model_id == model.ai_model_id, AIInferenceRun.status == 'failed').correlate(EncounterFile).exists()
     failed = files.where(~graded, failures).exists()
@@ -291,12 +295,14 @@ def list_candidates(user_id, filters):
         if filters.laterality == 'ambiguous':
             query = query.filter(select(EncounterFile.id).where(
                 EncounterFile.patient_encounter_id == PatientEncounters.id,
+                EncounterFile.is_not_gradable.is_(False),
                 ~_labelled_eye_clause(),
             ).correlate(PatientEncounters).exists())
         elif filters.laterality == 'both_eyes':
             for eye in ('right', 'left'):
                 query = query.filter(select(EncounterFile.id).where(
                     EncounterFile.patient_encounter_id == PatientEncounters.id,
+                    EncounterFile.is_not_gradable.is_(False),
                     _labelled_eye_clause(eye),
                 ).correlate(PatientEncounters).exists())
         total = query.count()
@@ -320,11 +326,22 @@ def list_candidates(user_id, filters):
             dr_status = run.status if run else 'pending'
             complete = sum(i.image_id in graded for i in images)
             gl_status = 'success' if images and complete == len(images) else ('partial' if complete else ('failed' if any(i.image_id in failed for i in images) else 'pending'))
+            unlabelled = [image for image in e.encounter_files if not image.is_not_gradable and normalize_eye(image.eye_side) is None]
             rows.append(Candidate(e.id, e.uuid, e.capture_date_dt.isoformat() if e.capture_date_dt else None, e.lab_unit.name, len(e.encounter_files), {eye: sum(i.eye == eye for i in images) for eye in ('right','left')}, dr.age, dr.sex, {
                 'dr_dme': {'eligible': not blockers['dr_dme'], 'issues': blockers['dr_dme'], 'status': dr_status, 'error': run.error_message if run else None, 'report_id': run.report_id if run else None, 'results': [{'image_id': image.encounter_file_id, 'eye': image.submitted_eye, 'quality': image.quality_state, 'grades': {target.output_target.target_key: target.mapped_grade for target in image.target_results}} for image in run.image_results] if run else []},
                 'glaucoma': {'eligible': not blockers['glaucoma'], 'issues': blockers['glaucoma'], 'status': gl_status, 'graded_images': complete},
-            }, ambiguous_image_count=sum(normalize_eye(image.eye_side) is None for image in e.encounter_files), has_dr_report=bool(e.dr_reports), has_glaucoma_report=bool(e.glaucoma_reports), image_diseases=tuple(sorted(disease_names.get(e.id, []))), patient_id=e.patient_id, review_image_id=next((image.id for image in e.encounter_files if normalize_eye(image.eye_side) is None), None), has_wai_dr_result=dr_status in ('success', 'partial'), has_wai_glaucoma_result=gl_status == 'success'))
+            }, ambiguous_image_count=len(unlabelled), has_dr_report=bool(e.dr_reports), has_glaucoma_report=bool(e.glaucoma_reports), image_diseases=tuple(sorted(disease_names.get(e.id, []))), patient_id=e.patient_id, review_image_id=unlabelled[0].id if unlabelled else None, has_wai_dr_result=dr_status in ('success', 'partial'), has_wai_glaucoma_result=gl_status == 'success', excluded_image_count=sum(bool(image.is_not_gradable) for image in e.encounter_files)))
         return CandidatePage(tuple(rows), filters.page, total, labs=labs, diseases=diseases)
+
+
+def active_workflows(db, encounter_id: int) -> dict[str, str]:
+    rows = db.execute(select(JobItem.filename, JobItem.state).join(Job).where(
+        Job.upload_type == JOB_TYPE,
+        Job.status.in_(("queued", "processing")),
+        JobItem.state.in_(("queued", "processing")),
+        JobItem.filename.in_([f"{workflow}:{encounter_id}" for workflow in WORKFLOWS]),
+    )).all()
+    return {filename.split(":", 1)[0]: state for filename, state in rows}
 
 
 def save_patient_metadata(user_id: int, encounter_id: int, metadata_input: PatientMetadata):
@@ -332,8 +349,7 @@ def save_patient_metadata(user_id: int, encounter_id: int, metadata_input: Patie
     with transaction_scope() as db:
         encounter = load_encounter(db, user_id, encounter_id)
         db.query(PatientEncounters).filter_by(id=encounter_id).with_for_update().one()
-        active = db.query(JobItem.id).join(Job).filter(Job.upload_type == JOB_TYPE, Job.status.in_(['queued', 'processing']), JobItem.filename.in_([f'{w}:{encounter_id}' for w in WORKFLOWS])).first()
-        if active:
+        if active_workflows(db, encounter_id):
             raise LegacyError('Wait for the active inference job before editing patient metadata.', 409)
         metadata = dict(encounter.metadata_json or {})
         metadata.update(patient_age_yrs=age, sex=sex)
@@ -347,6 +363,9 @@ def create_job(user_id: int, selection: ManualSelection, remote_ip: str | None =
     with transaction_scope() as db:
         user = actor(db, user_id)
         models = integrations(db)
+        # Serialize against image verification before reading the selected images.
+        db.query(User).filter_by(id=user_id).with_for_update().one()
+        scoped(db, user).filter(PatientEncounters.id.in_(ids)).order_by(PatientEncounters.id).with_for_update(of=PatientEncounters).all()
         encounters = load_encounters(db, user_id, ids)
         for eid in ids:
             e = encounters[eid]
@@ -354,13 +373,9 @@ def create_job(user_id: int, selection: ManualSelection, remote_ip: str | None =
             for workflow in workflows:
                 if blockers[workflow]:
                     raise LegacyError(f'{e.uuid}: ' + '; '.join(blockers[workflow]), 409)
-        # Serialize this actor\'s dispatches, including simultaneous double clicks.
-        db.query(User).filter_by(id=user_id).with_for_update().one()
         active = db.query(Job).filter(Job.upload_type == JOB_TYPE, Job.uploader_user_id == user_id, Job.status.in_(['queued','processing'])).first()
         if active:
             return active.token
-        # Lock the selected encounters in stable order across all submitting users.
-        db.query(PatientEncounters).filter(PatientEncounters.id.in_(ids)).order_by(PatientEncounters.id).with_for_update().all()
         item_keys = [f'{w}:{eid}' for eid in ids for w in workflows]
         conflict = db.query(JobItem.id).join(Job).filter(Job.upload_type == JOB_TYPE, Job.status.in_(['queued', 'processing']), JobItem.filename.in_(item_keys)).first()
         if conflict:

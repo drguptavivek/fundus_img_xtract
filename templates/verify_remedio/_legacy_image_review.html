@@ -1,0 +1,82 @@
+{% from "_forms.html" import csrf_field %}
+<div class="card shadow-sm">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <strong>Editable Image Fields</strong>
+    {% if image.is_not_gradable %}<span class="badge text-bg-secondary">Excluded</span>{% endif %}
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('fundus_api.legacy_zip_verification_image', encounter_id=encounter.id, image_id=image.id) }}"
+          class="d-grid gap-3">
+      {{ csrf_field() }}
+      <div>
+        <label class="form-label" for="zip-image-side">Laterality</label>
+        <select class="form-select form-select-sm" name="side" id="zip-image-side">
+          {% for value, label in [('', 'Missing'), ('right', 'OD / Right'), ('left', 'OS / Left'), ('cannot_tell', 'Cannot tell')] %}
+          <option value="{{ value }}"{% if (image_review.side or '') == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="zip-image-referral">Referral Needed / Image Positive</label>
+        <select class="form-select form-select-sm" name="referral" id="zip-image-referral">
+          {% for value, label in [('missing', 'Missing'), ('yes', 'Yes'), ('no', 'No')] %}
+          <option value="{{ value }}"{% if image.referral_needed_or_positive_image == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="zip-image-field">Fundus Field</label>
+        <select class="form-select form-select-sm" name="centering" id="zip-image-field">
+          {% for value, label in [('', 'Missing'), ('macula', 'Macula'), ('disk', 'Disc'), ('cannot_tell', 'Cannot tell')] %}
+          <option value="{{ value }}"{% if (image_review.centering or '') == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="zip-image-observation">Verifier observation</label>
+        <textarea class="form-control form-control-sm" name="observation" id="zip-image-observation"
+                  rows="2" maxlength="2000" placeholder="Observed features or comment">{{ image.verifier_observation or '' }}</textarea>
+      </div>
+      <div>
+        <label class="form-label" for="zip-image-disposition">Image disposition</label>
+        <select class="form-select form-select-sm" name="disposition" id="zip-image-disposition">
+          <option value="included"{% if not image.is_not_gradable %} selected{% endif %}>Include image</option>
+          <option value="excluded"{% if image.is_not_gradable %} selected{% endif %}>Exclude image as ungradable</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="zip-image-reason">Ungradable reason</label>
+        <textarea class="form-control form-control-sm" name="reason" id="zip-image-reason"
+                  rows="2" maxlength="2000" placeholder="Required when excluding the image">{{ image.not_gradable_reason or '' }}</textarea>
+      </div>
+      <button class="btn btn-primary btn-sm" type="submit">Save image review</button>
+    </form>
+  </div>
+</div>
+{% if wai_status %}
+<div class="card shadow-sm mt-3">
+  <div class="card-header"><strong>WAI Inference</strong></div>
+  <div class="card-body small">
+    <div class="d-flex justify-content-between gap-2">
+      <strong>Encounter DR / DME</strong>
+      <span>{{ wai_status.dr_dme_status|replace('_', ' ')|capitalize }}</span>
+    </div>
+    {% for result in wai_status.eye_results %}
+    <div>{{ 'OD' if result.eye == 'right' else 'OS' }} · DR {{ result.dr or '—' }} · DME {{ result.dme or '—' }}</div>
+    {% endfor %}
+    {% if wai_status.image_result %}
+    <div class="mt-2">Selected image · DR {{ wai_status.image_result.dr or '—' }} · DME {{ wai_status.image_result.dme or '—' }}
+      {% if wai_status.image_result.quality != 'gradable' %} · {{ wai_status.image_result.quality|capitalize }}{% endif %}
+    </div>
+    {% endif %}
+    <div class="mt-3 d-flex justify-content-between gap-2">
+      <strong>Image glaucoma</strong>
+      <span>{{ wai_status.glaucoma_status|replace('_', ' ')|capitalize }}</span>
+    </div>
+    {% if wai_status.glaucoma_result %}<div>{{ wai_status.glaucoma_result }}</div>{% endif %}
+    {% if wai_status.glaucoma_images %}
+    <div class="text-body-secondary">{{ wai_status.glaucoma_grades }} of {{ wai_status.glaucoma_images }} eligible images have a glaucoma result</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

@@ -1021,6 +1021,10 @@ class EncounterFile(Base):
     uuid: Mapped[str] = mapped_column(String(36), unique=True, index=True, nullable=True, default=lambda: str(uuid4()))
     eye_side: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     centering: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    referral_needed_or_positive_image: Mapped[str] = mapped_column(String(16), default="missing", server_default="missing", nullable=False)
+    verifier_observation: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    is_not_gradable: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    not_gradable_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     lab_unit_id: Mapped[int | None] = mapped_column(ForeignKey('lab_units.id'), nullable=True, index=True)
     camera_id: Mapped[int | None] = mapped_column(ForeignKey('cameras.id'), nullable=True, index=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
@@ -1042,6 +1046,8 @@ class EncounterFile(Base):
     # Add a check constraint to ensure only image files are stored in this table
     __table_args__ = (
         CheckConstraint("file_type != 'pdf'", name="ck_encounter_file_not_pdf"),
+        CheckConstraint("referral_needed_or_positive_image IN ('yes','no','missing')", name="ck_encounter_file_referral"),
+        CheckConstraint("NOT is_not_gradable OR NULLIF(BTRIM(not_gradable_reason), '') IS NOT NULL", name="ck_encounter_file_ungradable_reason"),
         CheckConstraint("thumbnail_filename IS NULL OR position('/' in thumbnail_filename) = 0", name="ck_ef_thumbnail_filename_no_slash"),
         # S3 composite indexes for efficient queries
         Index("ix_ef_s3_config_uuid", "s3_config_id", "uuid"),

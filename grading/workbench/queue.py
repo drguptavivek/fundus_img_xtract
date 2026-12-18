@@ -35,7 +35,7 @@ from .package_workflow import (
     reconcile_active_packages,
 )
 from .linked_tasks import get_linked_disease_ids
-from tasks.lineage import valid_task_lineage
+from tasks.lineage import source_available_for_new_grading, valid_task_lineage
 from auth.utils import utcnow
 
 
@@ -100,6 +100,7 @@ def _build_candidate_query(
         GradingTask.disease_id == disease_id,
         GradingTask.state.in_(states),
         valid_task_lineage(),
+        source_available_for_new_grading(),
         ~active_lease.exists(),
     )
     if role_slot in {"resident", "resident2"}:
@@ -279,7 +280,7 @@ def _lock_available_candidate(db, task_id: int, role_slot: str):
     )
     return (
         db.query(GradingTask)
-        .filter(GradingTask.id == task_id, valid_task_lineage(), ~active_lease.exists())
+        .filter(GradingTask.id == task_id, valid_task_lineage(), source_available_for_new_grading(), ~active_lease.exists())
         .with_for_update(skip_locked=True)
         .first()
     )
@@ -347,6 +348,7 @@ def select_linked_followup_task(
             primary_task.lab_unit_id.in_(labs),
             valid_task_lineage(primary_task),
             valid_task_lineage(linked_task),
+            source_available_for_new_grading(linked_task),
             mismatch,
             ~conflicting_grade.exists(),
             ~active_lease.exists(),

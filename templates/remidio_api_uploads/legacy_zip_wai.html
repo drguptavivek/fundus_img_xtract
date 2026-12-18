@@ -25,5 +25,5 @@
   <div class="d-flex gap-2 mb-3"><button type="button" id="legacy-prev" class="btn btn-outline-secondary">Previous</button><span id="legacy-page" class="align-self-center"></span><button type="button" id="legacy-next" class="btn btn-outline-secondary">Next</button></div>
   <section id="legacy-progress" class="card d-none" aria-live="polite"><div class="card-body"><h2 class="h5">Batch progress</h2><p id="legacy-job-state"></p><ul id="legacy-job-items"></ul></div></section>
 </div>
-<script src="{{ url_for('static', filename='js/legacy-zip-wai.js', v=config.get('ASSETS_VERSION', '') ~ '-pending-v4') }}" defer></script>
+<script src="{{ url_for('static', filename='js/legacy-zip-wai.js', v=config.get('ASSETS_VERSION', '') ~ '-pending-v5') }}" defer></script>
 {% endblock %}

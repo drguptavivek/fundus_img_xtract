@@ -171,7 +171,7 @@ def _missing_image_tags(db, encounter_id: int, user) -> int:
     return (
         classical_verification_files(db, db.query(EncounterFile), user)
         .filter(EncounterFile.patient_encounter_id == encounter_id)
-        .filter(EncounterFile.file_type == "image")
+        .filter(EncounterFile.is_not_gradable.is_(False))
         .filter(
             (EncounterFile.eye_side.is_(None))
             | (~EncounterFile.eye_side.in_(["right", "left", "cannot_tell"]))
@@ -720,6 +720,13 @@ def verify_edit(encounter_id: int):
         requested_image = request.args.get('image_id', type=int)
         if requested_image:
             images = sorted(images, key=lambda image: image.id != requested_image)
+        wai_status = None
+        image_review = None
+        if images and encounter.zip_file_id and not encounter.is_set_based:
+            from remote_inference.legacy_zip.verification import ImageReview, load_wai_status
+
+            image_review = ImageReview.from_image(images[0])
+            wai_status = load_wai_status(db, encounter=encounter, selected_image_id=images[0].id)
         return render_template(
             "verify_remedio/edit.html",
             patient_age=patient_details.age,
@@ -733,6 +740,8 @@ def verify_edit(encounter_id: int):
             prev_url=prev_url,
             next_url=next_url,
             can_encounter_verify=can_encounter_verify,
+            wai_status=wai_status,
+            image_review=image_review,
         )
 
 
@@ -842,7 +851,7 @@ def mark_eye(encounter_id: int):
     with with_session() as db:
         encounter = classical_verification_rows(
             db, db.query(PatientEncounters), current_user
-        ).filter(PatientEncounters.id == encounter_id).first()
+        ).filter(PatientEncounters.id == encounter_id).with_for_update(of=PatientEncounters).first()
         if not encounter:
             abort(404)
         ef = classical_verification_files(
@@ -853,6 +862,15 @@ def mark_eye(encounter_id: int):
                 return {"ok": False, "error": "not_found"}, 404
             flash("Image not found for this encounter.", "danger")
             return redirect(url_for("verify_remedio.verify_edit", encounter_id=encounter_id))
+        if encounter.zip_file_id and not encounter.is_set_based:
+            from remote_inference.legacy_zip.service import active_workflows
+
+            if active_workflows(db, encounter.id):
+                message = "Wait for the active WAI job before editing this image."
+                if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.accept_mimetypes.accept_json:
+                    return {"ok": False, "error": "wai_active", "message": message}, 409
+                flash(message, "danger")
+                return redirect(url_for("verify_remedio.verify_edit", encounter_id=encounter_id, image_id=ef_id_int))
         if side_raw:
             ef.eye_side = side_raw
         if centering_raw:
@@ -904,7 +922,7 @@ def verify_dr(encounter_id: int):
         if dr_disease:
             images = classical_verification_files(
                 db, db.query(EncounterFile), current_user
-            ).filter(EncounterFile.patient_encounter_id == encounter.id).all()
+            ).filter(EncounterFile.patient_encounter_id == encounter.id, EncounterFile.is_not_gradable.is_(False)).all()
             for image in images:
                 try:
                     ensure_task(image.uuid, dr_disease.id, db)
@@ -1008,7 +1026,7 @@ def verify_glaucoma(encounter_id: int):
         if glaucoma_disease:
             images = classical_verification_files(
                 db, db.query(EncounterFile), current_user
-            ).filter(EncounterFile.patient_encounter_id == encounter.id).all()
+            ).filter(EncounterFile.patient_encounter_id == encounter.id, EncounterFile.is_not_gradable.is_(False)).all()
             for image in images:
                 try:
                     ensure_task(image.uuid, glaucoma_disease.id, db)
@@ -1099,7 +1117,7 @@ def verify_encounter(encounter_id: int):
             if dr_disease:
                 images = classical_verification_files(
                     db, db.query(EncounterFile), current_user
-                ).filter(EncounterFile.patient_encounter_id == encounter.id).all()
+                ).filter(EncounterFile.patient_encounter_id == encounter.id, EncounterFile.is_not_gradable.is_(False)).all()
                 for image in images:
                     try:
                         ensure_task(image.uuid, dr_disease.id, db)
@@ -1173,9 +1191,18 @@ def viewer_panel(encounter_id: int, image_id: int):
         ).filter(EncounterFile.id == image_id).first()
         if not image or image.patient_encounter_id != encounter.id:
             abort(404)
+        wai_status = None
+        image_review = None
+        if encounter.zip_file_id and not encounter.is_set_based:
+            from remote_inference.legacy_zip.verification import ImageReview, load_wai_status
+
+            image_review = ImageReview.from_image(image)
+            wai_status = load_wai_status(db, encounter=encounter, selected_image_id=image.id)
         return render_template(
             "verify_remedio/_viewer_panel.html",
             encounter=encounter,
             image=image,
             viewer_height="420px",
+            wai_status=wai_status,
+            image_review=image_review,
         )

@@ -32,6 +32,8 @@ def select_images(encounter):
                 or image.lab_unit_id not in (None, encounter.lab_unit_id)
                 or image.hospital_id not in (None, parent_hospital)):
             issues.append(f"Image {image.uuid} has inconsistent lab/hospital lineage.")
+        if image.is_not_gradable:
+            continue
         eye = normalize_eye(image.eye_side)
         if not eye:
             ambiguous.append(f"Image {image.uuid} needs an unambiguous OD/OS label.")

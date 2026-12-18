@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from uuid import uuid4
+from unittest.mock import MagicMock
 
 from encounter_sets.models import EncounterSetAttachment
 from models import (
@@ -23,6 +24,22 @@ from services.encounter_set_ai_inference import (
 from services.wadhwani_glaucoma_inference import WADHWANI_PROVIDER
 from upload_profiles.models import UploadProfile, UploadProfileKind
 from upload_profiles.service import UPLOAD_KIND_ENCOUNTER_SET
+
+
+def test_prospective_screening_uses_the_dedicated_inference_queue(monkeypatch):
+    from remote_inference import encounter_service
+    from services import encounter_set_ai_inference as service
+
+    glaucoma = MagicMock(return_value={"wadhwani_tasks_queued": 1})
+    dr_dme = MagicMock(return_value={"madhunetra_encounters_queued": 1})
+    monkeypatch.setattr(service, "enqueue_wadhwani_for_encounter_ids", glaucoma)
+    monkeypatch.setattr(encounter_service, "enqueue_automatic_encounters", dr_dme)
+
+    result = service.enqueue_arriving_encounter_inference([42], prospective=True)
+
+    glaucoma.assert_called_once_with([42], trigger_timing="on_image_received", user_id=None, delivery_queue="screening_inference")
+    dr_dme.assert_called_once_with([42], user_id=None, delivery_queue="screening_inference")
+    assert result == {"wadhwani_tasks_queued": 1, "madhunetra_encounters_queued": 1}
 
 
 def test_encounter_ids_from_project_sync_ingest_groups_are_requeued_after_recovery():

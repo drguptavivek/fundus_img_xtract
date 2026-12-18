@@ -26,13 +26,22 @@ ENV_FILES = ("deploy.config.env", "deploy.secrets.env", "develop.config.env")
 CELERY_PROFILES = {
     "celery-s3-worker": "general",
     "celery-general-worker": "general",
+    "celery-screening-intake-worker": "general",
+    "celery-screening-inference-worker": "general",
     "celery-ocr-worker": "ocr",
     "celery-beat": "beat",
 }
 CELERY_TASKS = {
     "celery-s3-worker": "celery_tasks.tasks.s3_tasks.sync_media_object_task",
     "celery-general-worker": "celery_tasks.tasks.maintenance_tasks.",
+    "celery-screening-intake-worker": "celery_tasks.tasks.remidio_tasks.run_remidio_api_project_sync_task",
+    "celery-screening-inference-worker": "celery_tasks.tasks.wadhwani_tasks.run_wadhwani_glaucoma_batch_task",
     "celery-ocr-worker": "celery_tasks.tasks.zip_tasks.",
+}
+DEDICATED_WORKERS = {
+    "celery-s3-worker": ("s3", "s3_sync"),
+    "celery-screening-intake-worker": ("screening-intake", "screening_intake"),
+    "celery-screening-inference-worker": ("screening-inference", "screening_inference"),
 }
 
 
@@ -336,7 +345,7 @@ registered = (inspect.registered() or {}).get(node, ())
 sys.exit({queue["name"] for queue in queues} != set(expected_queues.split(","))
          or not any(name.startswith(task) for name in registered))
 """
-    prefix = "s3" if service == "celery-s3-worker" else "celery"
+    prefix = DEDICATED_WORKERS[service][0] if service in DEDICATED_WORKERS else "celery"
     return subprocess.run(
         [*compose, "exec", "-T", service, "uv", "run", "--no-sync", "python", "-c", code,
          prefix, ",".join(sorted(queues)), CELERY_TASKS[service]],
@@ -383,10 +392,11 @@ def roll_celery(
                 or candidate["volumes"][f"{profile}_venv"]["name"] != volumes[profile]):
             raise RuntimeError(f"The proposed Compose configuration does not isolate {service}.")
     queues = {service: worker_queues(services[service]["command"]) for service in CELERY_TASKS}
-    if queues["celery-s3-worker"] != {"s3_sync"} or any(
-        "s3_sync" in queue for service, queue in queues.items() if service != "celery-s3-worker"
-    ):
-        raise RuntimeError("The s3_sync queue must be assigned exclusively to the dedicated S3 worker.")
+    for worker, (_, dedicated_queue) in DEDICATED_WORKERS.items():
+        if queues[worker] != {dedicated_queue} or any(
+            dedicated_queue in queue for service, queue in queues.items() if service != worker
+        ):
+            raise RuntimeError(f"The {dedicated_queue} queue must be assigned exclusively to {worker}.")
 
     for profile, volume in volumes.items():
         prepare_venv(proposed, release, volume, project, profile)

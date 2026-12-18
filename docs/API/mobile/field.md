@@ -31,13 +31,14 @@ EncounterSet shape, so the queue, detail, scoping and imagery are shared. What d
 
 | | `remidio` | `iitk` |
 | --- | --- | --- |
-| AI models | WAI DR, WAI DME, WAI Glaucoma | **none** |
+| AI models | Project-configured WAI DR, DME, and glaucoma | Project-configured automatic WAI results, when present |
 | Report | camera AI report PDF + OCR | none |
 | Fetch state | job-based | lease on the project config row |
 | Fetch window | last 2 days | incremental, from config |
 
-An IITK encounter returns `"ai": []` and `"report": null`. That is the correct shape,
-not an error - the client renders the encounter without an AI section.
+An IITK encounter without WAI activity returns `"ai": []` and `"report": null`.
+Automatic WAI results, when available, appear in the same `ai` array used for
+Remidio. The application can refresh encounter detail to read newly saved results.
 
 ## Routes
 

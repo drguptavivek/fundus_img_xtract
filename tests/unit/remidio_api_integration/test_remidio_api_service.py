@@ -69,10 +69,20 @@ def test_remidio_post_processing_dispatches_every_workflow(monkeypatch):
         "wadhwani_tasks_queued": 3,
     }
     assert calls == [
+        ("ai", ingest_result, 41),
         ("images", ingest_result, 41),
         ("pdf", ingest_result, 41),
-        ("ai", ingest_result, 41),
     ]
+
+
+def test_remidio_post_processing_keeps_already_dispatched_exam_results(monkeypatch):
+    result = {"intake_inference": {"wadhwani_tasks_queued": 2}}
+    monkeypatch.setattr(service, "_queue_encounter_set_image_post_processing", lambda *args, **kwargs: {})
+    monkeypatch.setattr(service, "_queue_encounter_set_attachment_pdf_ocr", lambda *args, **kwargs: {})
+    ai = pytest.fail
+    monkeypatch.setattr(service, "_queue_encounter_set_ai_inference", lambda *args, **kwargs: ai("Already queued"))
+
+    assert service._queue_remidio_api_post_processing(result) == {"wadhwani_tasks_queued": 2}
 
 
 def test_upsert_routing_rule_requires_site_custom_identifier(db_session, core_test_data):
@@ -105,18 +115,23 @@ def test_upsert_routing_rule_requires_site_custom_identifier(db_session, core_te
         )
 
 
-def test_reauthorize_scheduled_job_accepts_flat_and_finished_items(monkeypatch):
+@pytest.mark.parametrize("mode", [*sorted(service.SCHEDULED_PROJECT_SYNC_MODES), "historical_manual"])
+def test_reauthorize_scheduled_job_accepts_flat_and_finished_items(monkeypatch, mode):
     import json
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
     from remidio_api_integration import service
 
-    flat = json.dumps({"mode": "prospective_hourly", "project_id": 1})
-    done = json.dumps({"request": {"mode": "prospective_hourly"}, "result": {}})
+    flat = json.dumps({"mode": mode, "project_id": 1})
+    done = json.dumps({"request": {"mode": mode}, "result": {}})
     db = MagicMock()
     db.query.return_value.filter.return_value.all.return_value = [(flat,), (done,)]
     monkeypatch.setattr(service, "_eligible_project_ids_for_auto_sync", lambda _db: [1])
     job = SimpleNamespace(id=1, project_id=1, uploader_user_id=None)
 
-    service._reauthorize_project_sync_job(db, job)
+    if mode == "historical_manual":
+        with pytest.raises(RemidioConfigError):
+            service._reauthorize_project_sync_job(db, job)
+    else:
+        service._reauthorize_project_sync_job(db, job)

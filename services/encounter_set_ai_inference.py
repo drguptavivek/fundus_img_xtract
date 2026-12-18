@@ -1,16 +1,19 @@
 """Automated AI inference policy for EncounterSet images."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy.orm import selectinload
 
 from db_transaction_manager import transaction_scope
 from job_store import db_create_job
-from models import AIInferenceRun, AIModelIntegration, EncounterSetGradingPackage, Grade, GradingTask, PatientEncounters
+from models import AIInferenceRun, AIModelIntegration, EncounterSetGradingPackage, Grade, GradingTask, Job, JobItem, PatientEncounters
 from remote_inference.models import DiseaseReportLinkage, ProjectAutomatedRemoteInferenceRule
 from utils.celery_helpers import enqueue_task
+from utils.celery_queue_config import SCREENING_INFERENCE_QUEUE
 
+LOGGER = logging.getLogger(__name__)
 DISC_FOCUSED_IMAGE_TERMS = (
     "disc",
     "disk",
@@ -147,7 +150,15 @@ def queueable_wadhwani_task_ids(db, task_ids: list[int], workflows: list[Project
         )
         .all()
     }
-    excluded = already_graded.union(already_running)
+    # A broker message can be queued before the worker creates inference runs.
+    filenames = {f"task:{task_id}": task_id for task_id in task_ids}
+    pending_items = db.query(JobItem.filename).join(Job).filter(
+        Job.upload_type == "encounter_set_wadhwani_inference",
+        Job.status.in_(["queued", "processing"]),
+        JobItem.state.in_(["queued", "processing"]),
+        JobItem.filename.in_(filenames),
+    ).all()
+    excluded = already_graded | already_running | {filenames[name] for (name,) in pending_items}
     return [task_id for task_id in task_ids if task_id not in excluded]
 
 
@@ -160,6 +171,8 @@ def enqueue_wadhwani_for_task_ids(
     lab_unit_id: int | None,
     project_id: int | None,
     upload_profile_id: int | None,
+    delivery_priority: int | None = None,
+    delivery_queue: str | None = None,
 ) -> str | None:
     if not task_ids:
         return None
@@ -180,6 +193,8 @@ def enqueue_wadhwani_for_task_ids(
         job_token,
         list(task_ids),
         user_id=user_id,
+        delivery_priority=delivery_priority,
+        delivery_queue=delivery_queue,
     )
     return job_token
 
@@ -192,6 +207,8 @@ def enqueue_wadhwani_for_encounter_ids(
     username: str | None = None,
     remote_addr: str | None = None,
     include_all_trigger_timings: bool = False,
+    delivery_priority: int | None = None,
+    delivery_queue: str | None = None,
 ) -> dict[str, Any]:
     queued = 0
     job_tokens: list[str] = []
@@ -225,6 +242,8 @@ def enqueue_wadhwani_for_encounter_ids(
             lab_unit_id=lab_unit_id,
             project_id=project_id,
             upload_profile_id=upload_profile_id,
+            delivery_priority=delivery_priority,
+            delivery_queue=delivery_queue,
         )
         if job_token:
             queued += len(task_ids)
@@ -255,6 +274,33 @@ def encounter_ids_from_ingest_result(result: dict[str, Any]) -> list[int]:
             if isinstance(report, dict) and report.get("patient_encounter_id"):
                 encounter_ids.add(int(report["patient_encounter_id"]))
     return sorted(encounter_ids)
+
+
+def enqueue_arriving_encounter_inference(
+    encounter_ids: list[int], *, user_id: int | None = None, prospective: bool = False,
+) -> dict[str, int]:
+    """Submit saved encounters through the project's configured intake workflows."""
+    from remote_inference.encounter_service import enqueue_automatic_encounters
+
+    summary = {"wadhwani_tasks_queued": 0, "madhunetra_encounters_queued": 0}
+    if not encounter_ids:
+        return summary
+    delivery_queue = SCREENING_INFERENCE_QUEUE if prospective else None
+    try:
+        glaucoma = enqueue_wadhwani_for_encounter_ids(
+            encounter_ids, trigger_timing="on_image_received", user_id=user_id, delivery_queue=delivery_queue,
+        )
+        summary["wadhwani_tasks_queued"] = glaucoma["wadhwani_tasks_queued"]
+    except Exception:
+        LOGGER.exception("Failed to queue incoming encounters for WAI glaucoma inference")
+        summary["wadhwani_queue_errors"] = 1
+    try:
+        dr_dme = enqueue_automatic_encounters(encounter_ids, user_id=user_id, delivery_queue=delivery_queue)
+        summary["madhunetra_encounters_queued"] = dr_dme["madhunetra_encounters_queued"]
+    except Exception:
+        LOGGER.exception("Failed to queue incoming encounters for WAI DR/DME inference")
+        summary["madhunetra_queue_errors"] = 1
+    return summary
 
 
 def encounter_set_report_evidence(encounter: PatientEncounters) -> set[str]:

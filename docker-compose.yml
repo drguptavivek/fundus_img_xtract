@@ -210,7 +210,7 @@ services:
       -Q zip_ocr,pii_detection,pdf_processing,metadata
     restart: on-failure:5
 
-  celery-general-worker:
+  celery-general-worker: &general-worker
     build:
       context: .
       target: general-base
@@ -249,6 +249,36 @@ services:
       -Ofair
       -Q wadhwani,thumbnails,exports,maintenance,default
     restart: on-failure:5
+
+  celery-screening-intake-worker:
+    <<: *general-worker
+    container_name: fundus-img-xtract-celery-screening-intake
+    stop_grace_period: 65m
+    command: >
+      uv run celery -A celery_worker worker
+      --hostname=screening-intake@%h
+      --loglevel=${CELERY_LOG_LEVEL:-info}
+      --concurrency=${CELERY_SCREENING_INTAKE_CONCURRENCY:-2}
+      --pool=prefork
+      --max-tasks-per-child=${CELERY_GENERAL_MAX_TASKS_PER_CHILD:-200}
+      --max-memory-per-child=${CELERY_GENERAL_MAX_MEMORY_PER_CHILD_KB:-300000}
+      --prefetch-multiplier=1
+      -Q screening_intake
+
+  celery-screening-inference-worker:
+    <<: *general-worker
+    container_name: fundus-img-xtract-celery-screening-inference
+    stop_grace_period: 65m
+    command: >
+      uv run celery -A celery_worker worker
+      --hostname=screening-inference@%h
+      --loglevel=${CELERY_LOG_LEVEL:-info}
+      --concurrency=${CELERY_SCREENING_INFERENCE_CONCURRENCY:-1}
+      --pool=prefork
+      --max-tasks-per-child=${CELERY_GENERAL_MAX_TASKS_PER_CHILD:-200}
+      --max-memory-per-child=${CELERY_GENERAL_MAX_MEMORY_PER_CHILD_KB:-300000}
+      --prefetch-multiplier=1
+      -Q screening_inference
 
   celery-s3-worker:
     build:

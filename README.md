@@ -234,7 +234,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Remidio Setup and Sync Recovery](docs/16-NewFeature/Remedio_dashboard_integration/remidio-setup-workflow.md) - Connection setup, token retry interpretation, and concurrent exam persistence
 - [Legacy ZIP Age/Sex Backfill](docs/10-DEVELOP/legacy-zip-demographics.md) - Shared report OCR demographics, next-page recovery and manual backfill with per-PDF counters
 - [Legacy ZIP WAI Inference](docs/API/remote-inference/legacy-zips.md) - Pending ZIP/direct upload queue, encounter report/result presence and stored-age filters, OD/OS verification links, request-only demographic defaults, manual inference and operator CLI
-- [Project Remote Inference API](docs/API/remote-inference/README.md) - Project-owned automated and manual Wadhwani workflow controls, including the [Data Manager project-wide WAI backfill](docs/API/remote-inference/project-wai-backfill.md)
+- [Project Remote Inference API](docs/API/remote-inference/README.md) - Project-owned Wadhwani workflows, automatic recovery, and the [Data Manager project-wide WAI backfill](docs/API/remote-inference/project-wai-backfill.md)
 - [EncounterSetTypes API](docs/API/encounter-set-types/README.md) - Reusable encounter-set type CRUD and metadata-schema contract
 - [EncounterSet EMR Export API](docs/API/uploads/encounter-set-emr-export.md) - Masked and PII monthly or all-months EncounterSet XLSX export with OCR and patient/encounter metadata columns
 - [Upload Metadata Field Definitions API](docs/API/upload-metadata/README.md) - Standalone metadata field masters reusable across upload workflows
@@ -255,7 +255,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Regrade API](docs/API/regrade/README.md) - Shared HTMX/mobile queue creation, including direct-image/legacy ZIP cohorts, and assigned adjudication submission
 - [Discrepancy Review API](docs/API/discrepancy-review/README.md) - Project and unassigned-source filters, Resident/Resident2 grade presence filters, saved review evidence, scoped study CSV queues, and Save & Next ordering
 - [WAI API Statistics API](docs/API/wai-api-statistics/README.md) - Wadhwani AI statistics, materialized encounter results, scoped caching and project-less source groups
-- [IITK/AIIMS Image Capture API Contract](docs/API/iitk/README.md) - Read-only upstream session/image contract, safe probe workflow, and candidate EncounterSet metadata mapping
+- [IITK/AIIMS Image Capture API Contract](docs/API/iitk/README.md) - Upstream session and image contract, minute intake, scheduled audits, and EncounterSet metadata mapping
 - [IITK Image Re-pull](docs/API/iitk-image-repull/README.md) - Admin task that restores full-fidelity IITK images damaged by the old lossy strip (no DB writes)
 - [EncounterSet Grading Package Policy](docs/04-Grade/encounter_set_grading_package_policy.md) - Frozen package identity, complete-set submissions, 12-hour revision waiting, and disease-scope arbitration
 - [EncounterSet Background Verification API](docs/API/encounter-set-verification/README.md) - Admin and project PI date/month verification, durable jobs, report-derived referral disease previews and finalization, compact progress, negative-control quota reporting, scoped execution, and per-encounter errors
@@ -268,7 +268,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [EncounterSet Grading API](docs/API/encounter-set-grading/README.md) - Mutable effective policy plans, frozen runtime records, and lazy post-revision reconciliation
 - [Grader Dashboard API](docs/API/grading-dashboard/README.md) - Project image and EncounterSet queues, current-user eligibility, daily mixed grading history, filters, pagination, and session trends
 - [API Documentation](docs/API/README.md) - Canonical JSON/API contracts for mobile, scoping, uploads, Remidio integration, analytics, admin, datasets, jobs, and KPI consumers
-- [Remidio API Integration](docs/API/remidio-integration/README.md) - Exam pulls, routing, and MRN correction for linked encounters
+- [Remidio API Integration](docs/API/remidio-integration/README.md) - Minute intake, WAI dispatch, scheduled audits, routing, and MRN correction
 - [EncounterSet Source Sync](docs/API/encounter-source-sync/README.md) - Remidio and IIT-K date and month actions with progress
 - [Public KPI API](docs/API/public-analytics/README.md) - Cached system-wide JSON and HTMX aggregates for public and mobile consumers
 - [Mobile API and hosted PWA](docs/API/mobile/README.md) - Bearer-auth mobile surface (platform metadata, mandatory CAPTCHA, device enrolment, uploads, field encounter browser) and the `/mobile/` PWA served from `static/mobile-pwa/`

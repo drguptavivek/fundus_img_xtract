@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from auth.utils import utcnow
@@ -21,6 +21,7 @@ from models import BASE_DIR, Camera, EncounterSetImage, Hospital, LabUnit, Patie
 from upload_profiles.models import ProjectUploadProfile, UploadProfile, UploadProfileEncounterSetType
 from upload_profiles.service import manager_lab_unit_ids
 from utils.encryption import decrypt_password_with_salt, encrypt_password_with_salt, generate_salt
+from utils.celery_queue_config import SCREENING_INTAKE_QUEUE
 from encounter_sets.post_processing import queue_image_post_processing
 from utils.image_processing import generate_thumbnail, get_thumbnail_filename, strip_exif_data
 from utils.log_sanitize import sanitize_log_value
@@ -37,7 +38,9 @@ SYNC_STALE_AFTER = timedelta(minutes=15)
 # Sessions the source marks partial never complete, so a retry must not keep
 # rescanning them back to the beginning of time.
 RESYNC_MAX_LOOKBACK_DAYS = 14
-IST = timezone(timedelta(hours=5, minutes=30))
+# Self-heal windows mirror Remidio's: daily recent window, weekly wider audit (days, inclusive of today).
+SELF_HEAL_DAILY_DAYS = 8
+SELF_HEAL_AUDIT_DAYS = 30
 SITE_MAPPING_PATH = Path(__file__).with_name("site_mappings.json")
 
 
@@ -239,12 +242,15 @@ def browse_sessions(config_id: int, *, manager_user_id: int, filters: dict[str, 
     return {"sessions": [_session_api_payload(row) for row in page.sessions], "nextPageToken": page.next_page_token}
 
 
-def sync_config(config_id: int, *, full: bool = False, since_date: date | None = None) -> dict[str, Any]:
+def sync_config(
+    config_id: int, *, full: bool = False, since_date: date | None = None, prospective: bool = False,
+) -> dict[str, Any]:
     """Run one screening sync.
 
     ``since_date`` overrides the incremental window. The default window only
     reaches back one day from the last success, so sessions whose images are
-    uploaded later than that would otherwise never be re-listed.
+    uploaded later than that would otherwise never be re-listed. A bounded
+    replay leaves the incremental cursor at the last regular sync.
     """
     runtime = _begin_sync(config_id)
     if runtime is None:
@@ -256,9 +262,13 @@ def sync_config(config_id: int, *, full: bool = False, since_date: date | None =
         client = IITKClient(runtime.token, base_url=runtime.base_url)
         sessions = _collect_sessions(client, runtime, full=full, since_date=since_date)
         result["sessions_seen"] = len(sessions)
-        for session_dto in sessions.values():
+        candidates = (
+            _changed_prospective_sessions(config_id, sessions)
+            if prospective and runtime.last_success_at is not None else sessions.values()
+        )
+        for session_dto in candidates:
             try:
-                session_result = _sync_session(client, runtime, session_dto)
+                session_result = _sync_session(client, runtime, session_dto, prospective=prospective)
                 for key in ("encounters_created", "encounters_updated", "images_created", "images_updated", "images_unchanged", "images_failed"):
                     result[key] += session_result[key]
                 if session_result["images_failed"]:
@@ -270,7 +280,7 @@ def sync_config(config_id: int, *, full: bool = False, since_date: date | None =
                     _opaque(session_dto.session_id), sanitize_log_value(exc), exc_info=True)
         if result["failed"]:
             result["status"] = "partial_error"
-        _finish_sync(config_id, result=result)
+        _finish_sync(config_id, result=result, advance_cursor=full or since_date is None)
         return result
     except Exception as exc:
         _finish_sync(config_id, error=exc)
@@ -460,28 +470,41 @@ def resync_session(config_id: int, source_session_id: str) -> dict[str, Any]:
 
 def queue_active_config_syncs() -> dict[str, Any]:
     with get_db_session() as db:
-        ids = [row[0] for row in db.execute(select(IITKApiProjectConfig.id).where(IITKApiProjectConfig.active.is_(True))).all()]
-    queued = _queue_config_ids(ids)
+        cutoff = utcnow() - SYNC_STALE_AFTER
+        ids = db.scalars(select(IITKApiProjectConfig.id).where(
+            IITKApiProjectConfig.active.is_(True),
+            or_(IITKApiProjectConfig.sync_started_at.is_(None), IITKApiProjectConfig.sync_started_at <= cutoff),
+        )).all()
+    queued = _queue_config_ids(ids, prospective=True)
     return {"queued": queued, "count": len(queued)}
 
 
+def queue_self_heal_syncs(*, days: int, mode: str) -> dict[str, Any]:
+    """Queue a windowed re-list for every active IITK project.
+
+    Unlike the incremental sync, which only reaches back one day from the
+    last success, this re-lists ``days`` days so sessions whose images were
+    uploaded late are picked up. ``sync_config`` skips configs already syncing and
+    ``_persist_session`` is idempotent, so overlapping runs are safe.
+    """
+    bounded_days = max(1, min(int(days), 90))
+    since_date = utcnow().date() - timedelta(days=bounded_days - 1)
+    with get_db_session() as db:
+        ids = [row[0] for row in db.execute(select(IITKApiProjectConfig.id).where(IITKApiProjectConfig.active.is_(True))).all()]
+    queued = _queue_config_ids(ids, since_date=since_date)
+    return {"mode": mode, "since_date": since_date.isoformat(), "queued": queued, "count": len(queued)}
+
+
 def recover_stale_config_syncs(*, now: datetime | None = None) -> dict[str, Any]:
-    """Reclaim stopped heartbeats, requeueing only during the IITK sync window."""
+    """Reclaim stopped heartbeats so the next minute poll can retry the sync."""
     checked_at = now or utcnow()
     reclaimed_ids = reclaim_stale_sync_locks(now=checked_at)
-    queued = _queue_config_ids(reclaimed_ids) if _inside_scheduled_sync_window(checked_at) else []
     return {
         "reclaimed_config_ids": reclaimed_ids,
-        "queued": queued,
-        "count": len(queued),
-        "deferred_count": len(reclaimed_ids) - len(queued),
+        "queued": [],
+        "count": 0,
+        "deferred_count": len(reclaimed_ids),
     }
-
-
-def _inside_scheduled_sync_window(now: datetime) -> bool:
-    local = now.astimezone(IST)
-    local_minute = local.hour * 60 + local.minute
-    return 7 * 60 <= local_minute <= 18 * 60
 
 
 def reclaim_stale_sync_locks(*, now: datetime | None = None) -> list[int]:
@@ -505,12 +528,21 @@ def reclaim_stale_sync_locks(*, now: datetime | None = None) -> list[int]:
     return reclaimed_ids
 
 
-def _queue_config_ids(config_ids: list[int]) -> list[dict[str, Any]]:
+def _queue_config_ids(
+    config_ids: list[int], *, since_date: date | None = None, prospective: bool = False,
+) -> list[dict[str, Any]]:
     from celery_tasks.tasks.iitk_tasks import run_iitk_config_sync_task
 
     queued = []
     for config_id in config_ids:
-        task = run_iitk_config_sync_task.delay(config_id, False)
+        if prospective:
+            task = run_iitk_config_sync_task.apply_async(
+                args=[config_id], kwargs={"prospective": True}, queue=SCREENING_INTAKE_QUEUE, expires=60,
+            )
+        elif since_date is not None:
+            task = run_iitk_config_sync_task.delay(config_id, False, since_date.isoformat())
+        else:
+            task = run_iitk_config_sync_task.delay(config_id, False)
         queued.append({"config_id": config_id, "task_id": task.id})
     return queued
 
@@ -571,10 +603,32 @@ def _session_is_excluded(config_id: int, source_session_id: str) -> bool:
         return bool(excluded_source_refs(db, IITK_SESSION, {iitk_session_ref(config_id, source_session_id)}))
 
 
+def _changed_prospective_sessions(config_id: int, sessions: dict[str, IITKSessionDTO]) -> list[IITKSessionDTO]:
+    if not sessions:
+        return []
+    with get_db_session() as db:
+        rows = db.execute(select(IITKApiSessionLink.source_session_id, IITKApiSessionLink.source_metadata_json).where(
+            IITKApiSessionLink.config_id == config_id,
+            IITKApiSessionLink.source_session_id.in_(sessions),
+            IITKApiSessionLink.inventory_hash.is_not(None),
+            IITKApiSessionLink.last_error.is_(None),
+        ))
+        unchanged = {
+            session_id for session_id, metadata in rows
+            if metadata and metadata.get("upstream_session_payload") == sessions[session_id].raw_payload
+        }
+    return sorted(
+        (session for session_id, session in sessions.items() if session_id not in unchanged),
+        key=lambda session: session.started_at,
+        reverse=True,
+    )
+
+
 def _sync_session(
     client: IITKClient, runtime: RuntimeConfig, session_dto: IITKSessionDTO, *,
     update_metadata: bool = True, update_files: bool = True, existing_only: bool = False,
     actor_user_id: int | None = None,
+    prospective: bool = False,
 ) -> dict[str, int]:
     _touch_sync_heartbeat(runtime.id)
     if _session_is_excluded(runtime.id, session_dto.session_id):
@@ -619,7 +673,7 @@ def _sync_session(
                 _touch_sync_heartbeat(runtime.id)
     result = _persist_session(
         runtime, session_dto, inventory, downloaded, update_metadata=update_metadata,
-        existing_only=existing_only, actor_user_id=actor_user_id,
+        existing_only=existing_only, actor_user_id=actor_user_id, prospective=prospective,
     )
     result["images_failed"] = len(download_errors)
     if download_errors:
@@ -635,6 +689,7 @@ def _persist_session(
     runtime: RuntimeConfig, source: IITKSessionDTO, inventory: IITKImageInventory | None,
     downloaded: dict[str, bytes], *, update_metadata: bool = True, existing_only: bool = False,
     actor_user_id: int | None = None,
+    prospective: bool = False,
 ) -> dict[str, int]:
     counts = {"encounters_created": 0, "encounters_updated": 0, "images_created": 0, "images_updated": 0, "images_unchanged": 0, "images_failed": 0}
     now = utcnow()
@@ -795,12 +850,17 @@ def _persist_session(
                 enqueue_sync(db, renamed_img, "thumbnail")
         db.commit()
         stored_image_ids = [image.id for image, _ in stored_images if image.id is not None]
+        encounter_id = encounter.id
 
     # Queue after the commit so the worker cannot read rows that are not yet
     # visible. Without this, IITK images were written to disk but never had
     # their metadata extracted or their pixels scanned for burned-in PII - the
     # Remidio path has always done both.
     counts["images_post_processing_queued"] = queue_image_post_processing(stored_image_ids)
+    if stored_image_ids:
+        from services.encounter_set_ai_inference import enqueue_arriving_encounter_inference
+
+        counts.update(enqueue_arriving_encounter_inference([encounter_id], user_id=actor_user_id, prospective=prospective))
     return counts
 
 

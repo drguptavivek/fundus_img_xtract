@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 from services.encounter_referral_suggestion import attachment_needs_referral_recovery, effective_referral_positive_diseases
 
 from auth.utils import utcnow
+from utils.celery_queue_config import SCREENING_INTAKE_QUEUE
 from data_authorization.service import project_role_grant_exists_clause
 from encounter_sets.source_sync_actions import EXISTING_ACTIONS, UPDATE_FILES, UPDATE_METADATA
 from db_transaction_manager import get_db_session
@@ -86,6 +87,10 @@ REMIDIO_API_DAILY_SELF_HEAL_TASK_NAME = "celery_tasks.tasks.remidio_tasks.queue_
 REMIDIO_API_WEEKLY_AUDIT_TASK_NAME = "celery_tasks.tasks.remidio_tasks.queue_remidio_api_weekly_audit_task"
 REMIDIO_API_PROJECT_SYNC_ITEM_SOURCE = "remidio_api_project_sync"
 REMIDIO_API_PROJECT_SYNC_UPLOAD_TYPE = "remidio api project sync"
+PROSPECTIVE_MODE = "prospective_minutely"
+DAILY_SELF_HEAL_MODE = "self_heal_daily_8_day"
+WEEKLY_AUDIT_MODE = "self_heal_weekly_30_day"
+SCHEDULED_PROJECT_SYNC_MODES = {PROSPECTIVE_MODE, "prospective_hourly", DAILY_SELF_HEAL_MODE, WEEKLY_AUDIT_MODE}
 LOGGER = logging.getLogger("remidio_api_integration.service")
 
 
@@ -1411,10 +1416,14 @@ def ingest_connection_files(
     payload: dict[str, Any],
     *,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    on_exam_committed: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     connection = _get_connection(db, connection_id)
     client = RemidioClient(_secrets(connection))
-    return ingest_staged_files(db, connection_id=connection.id, client=client, payload=payload, progress_callback=progress_callback)
+    return ingest_staged_files(
+        db, connection_id=connection.id, client=client, payload=payload,
+        progress_callback=progress_callback, on_exam_committed=on_exam_committed,
+    )
 
 
 def create_routing_profile_sync_job(
@@ -1492,7 +1501,7 @@ def create_project_sync_job(
     skip_active_duplicates: bool = False,
     system_principal: bool = False,
 ) -> dict[str, Any]:
-    project = db.get(Project, project_id)
+    project = db.get(Project, project_id, with_for_update=skip_active_duplicates)
     if project is None or not project.active:
         raise RemidioConfigError("Project was not found or inactive.")
     _require_project_sync_lab_scope(
@@ -1514,18 +1523,7 @@ def create_project_sync_job(
     if not route_groups:
         raise RemidioConfigError("No active Remidio API routes are available for this project.")
 
-    job = Job(
-        token=f"remidio-api-project-sync-{uuid4()}",
-        status="queued",
-        upload_type=REMIDIO_API_PROJECT_SYNC_UPLOAD_TYPE,
-        upload_kind="encounter_set",
-        project_id=project_id,
-        uploader_user_id=requested_by_user_id,
-        uploader_username=requested_by_username,
-    )
-    db.add(job)
-    db.flush()
-
+    job = None
     created_items = 0
     skipped_items = 0
     for slice_start, slice_end in _daily_slices_newest_first(start_date, end_date):
@@ -1543,6 +1541,18 @@ def create_project_sync_job(
             if skip_active_duplicates and _active_project_sync_item_exists(db, item_payload):
                 skipped_items += 1
                 continue
+            if job is None:
+                job = Job(
+                    token=f"remidio-api-project-sync-{uuid4()}",
+                    status="queued",
+                    upload_type=REMIDIO_API_PROJECT_SYNC_UPLOAD_TYPE,
+                    upload_kind="encounter_set",
+                    project_id=project_id,
+                    uploader_user_id=requested_by_user_id,
+                    uploader_username=requested_by_username,
+                )
+                db.add(job)
+                db.flush()
             db.add(
                 JobItem(
                     job_id=job.id,
@@ -1557,13 +1567,10 @@ def create_project_sync_job(
             )
             created_items += 1
 
-    if created_items == 0:
-        job.status = "completed"
-        job.error = "No new sync items were queued; matching active items already exist."
     db.flush()
     return {
-        "job_id": job.id,
-        "job_token": job.token,
+        "job_id": job.id if job else None,
+        "job_token": job.token if job else None,
         "project_id": project_id,
         "items_created": created_items,
         "items_skipped": skipped_items,
@@ -1578,7 +1585,7 @@ def create_prospective_project_sync_jobs() -> dict[str, Any]:
     payload = {
         "start_date": (today - timedelta(days=1)).isoformat(),
         "end_date": today.isoformat(),
-        "mode": "prospective_hourly",
+        "mode": PROSPECTIVE_MODE,
         "limit": 100,
         "dry_run": False,
     }
@@ -1601,7 +1608,7 @@ def create_prospective_project_sync_jobs() -> dict[str, Any]:
         db.commit()
     for item in queued:
         if item["items_created"] > 0:
-            enqueue_project_sync_job(item["job_id"])
+            enqueue_project_sync_job(item["job_id"], delivery_queue=SCREENING_INTAKE_QUEUE)
     return {"projects_seen": len(queued) + len(errors), "queued": queued, "errors": errors}
 
 
@@ -1653,18 +1660,22 @@ def create_self_healing_project_sync_jobs(*, days: int, mode: str) -> dict[str, 
 
 
 def create_daily_self_healing_project_sync_jobs() -> dict[str, Any]:
-    return create_self_healing_project_sync_jobs(days=8, mode="self_heal_daily_8_day")
+    return create_self_healing_project_sync_jobs(days=8, mode=DAILY_SELF_HEAL_MODE)
 
 
 def create_weekly_audit_project_sync_jobs() -> dict[str, Any]:
-    return create_self_healing_project_sync_jobs(days=30, mode="self_heal_weekly_30_day")
+    return create_self_healing_project_sync_jobs(days=30, mode=WEEKLY_AUDIT_MODE)
 
 
-def enqueue_project_sync_job(job_id: int, *, user_id: int | None = None, hospital_id: int | None = None) -> None:
+def enqueue_project_sync_job(
+    job_id: int, *, user_id: int | None = None, hospital_id: int | None = None, delivery_queue: str | None = None,
+) -> None:
     from utils.celery_helpers import celery_enabled, enqueue_task
 
     if celery_enabled():
-        enqueue_task(REMIDIO_API_PROJECT_SYNC_TASK_NAME, job_id, user_id=user_id, hospital_id=hospital_id)
+        enqueue_task(
+            REMIDIO_API_PROJECT_SYNC_TASK_NAME, job_id, user_id=user_id, hospital_id=hospital_id, delivery_queue=delivery_queue,
+        )
         return
     run_project_sync_job(job_id)
 
@@ -2015,6 +2026,14 @@ def _run_routing_profile_sync_payload(
     dry_run = _optional_bool(payload.get("dry_run"), default=False)
     mode = payload.get("mode")
     existing_only = mode in EXISTING_ACTIONS
+    prospective = mode == PROSPECTIVE_MODE and not dry_run
+    intake_inference: dict[str, int] = {}
+
+    def queue_after_exam_commit(exam: dict[str, Any]) -> None:
+        for key, count in _queue_encounter_set_ai_inference(
+            {"exams": [exam]}, user_id=actor_user_id, prospective=True,
+        ).items():
+            intake_inference[key] = intake_inference.get(key, 0) + count
 
     summaries: list[dict[str, Any]] = []
     with get_db_session() as db:
@@ -2076,6 +2095,7 @@ def _run_routing_profile_sync_payload(
                             "remidio_api_binding_ids": route_ids,
                         },
                         progress_callback=progress_callback,
+                        on_exam_committed=queue_after_exam_commit if prospective else None,
                     )
             except (RemidioConfigError, RemidioRemoteError) as exc:
                 error = str(sanitize_log_value(exc))[:1000]
@@ -2133,6 +2153,7 @@ def _run_routing_profile_sync_payload(
         "end_date": end_date,
         "limit": limit,
         "groups": summaries,
+        "intake_inference": intake_inference if prospective else None,
     }
 
 
@@ -2280,41 +2301,22 @@ def _queue_encounter_set_image_post_processing(result: dict[str, Any], *, user_i
 
 def _queue_remidio_api_post_processing(result: dict[str, Any], *, user_id: int | None = None) -> dict[str, int]:
     """Dispatch every post-ingestion workflow for a completed Remidio sync."""
+    ai_result = result.get("intake_inference")
+    if ai_result is None:
+        ai_result = _queue_encounter_set_ai_inference(result, user_id=user_id)
     image_result = _queue_encounter_set_image_post_processing(result, user_id=user_id)
     pdf_result = _queue_encounter_set_attachment_pdf_ocr(result, user_id=user_id)
-    ai_result = _queue_encounter_set_ai_inference(result, user_id=user_id)
     return {**image_result, **pdf_result, **ai_result}
 
 
-def _queue_encounter_set_ai_inference(result: dict[str, Any], *, user_id: int | None = None) -> dict[str, int]:
-    try:
-        from services.encounter_set_ai_inference import (
-            encounter_ids_from_ingest_result,
-            enqueue_wadhwani_for_encounter_ids,
-        )
-        from remote_inference.encounter_service import enqueue_automatic_encounters
+def _queue_encounter_set_ai_inference(
+    result: dict[str, Any], *, user_id: int | None = None, prospective: bool = False,
+) -> dict[str, int]:
+    from services.encounter_set_ai_inference import encounter_ids_from_ingest_result, enqueue_arriving_encounter_inference
 
-        encounter_ids = encounter_ids_from_ingest_result(result)
-        if not encounter_ids:
-            return {"wadhwani_tasks_queued": 0}
-        ai_result = enqueue_wadhwani_for_encounter_ids(encounter_ids, trigger_timing="on_image_received", user_id=user_id)
-        dr_dme_result = enqueue_automatic_encounters(encounter_ids, user_id=user_id)
-        LOGGER.info(
-            "Queued EncounterSet Wadhwani inference from Remidio API encounter_count=%s task_count=%s",
-            sanitize_log_value(len(encounter_ids)),
-            sanitize_log_value(ai_result.get("wadhwani_tasks_queued", 0)),
-        )
-        return {
-            "wadhwani_tasks_queued": int(ai_result.get("wadhwani_tasks_queued", 0) or 0),
-            "madhunetra_encounters_queued": int(dr_dme_result.get("madhunetra_encounters_queued", 0) or 0),
-        }
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning(
-            "Failed to queue EncounterSet Wadhwani inference from Remidio API error=%s",
-            sanitize_log_value(exc),
-            exc_info=True,
-        )
-        return {"wadhwani_tasks_queued": 0, "wadhwani_queue_errors": 1}
+    return enqueue_arriving_encounter_inference(
+        encounter_ids_from_ingest_result(result), user_id=user_id, prospective=prospective,
+    )
 
 
 def _queue_encounter_set_attachment_pdf_ocr(result: dict[str, Any], *, user_id: int | None = None) -> dict[str, int]:
@@ -2632,7 +2634,7 @@ def _reauthorize_project_sync_job(db: Session, job: Job) -> None:
             payload = request
         modes.add(str(payload.get("mode") or ""))
     eligible_projects = set(_eligible_project_ids_for_auto_sync(db))
-    if modes != {"prospective_hourly"} or job.project_id not in eligible_projects:
+    if len(modes) != 1 or not modes <= SCHEDULED_PROJECT_SYNC_MODES or job.project_id not in eligible_projects:
         raise RemidioConfigError(
             "The scheduled-system sync boundary is no longer active."
         )

@@ -439,7 +439,10 @@ def create_manual_job(
     return MutationResult(True, f"Queued {len(selected_ids)} EncounterSet(s) for DR-DME screening.", payload={"job_token": token}, status_code=202)
 
 
-def enqueue_automatic_encounters(encounter_ids: Iterable[int], *, user_id: int | None = None) -> dict[str, Any]:
+def enqueue_automatic_encounters(
+    encounter_ids: Iterable[int], *, user_id: int | None = None, delivery_priority: int | None = None,
+    delivery_queue: str | None = None,
+) -> dict[str, Any]:
     """Evaluate complete API-ingested encounters and queue configured screenings."""
     queued: list[int] = []
     with transaction_scope() as db:
@@ -511,6 +514,8 @@ def enqueue_automatic_encounters(encounter_ids: Iterable[int], *, user_id: int |
             [encounter_id],
             user_id=user_id,
             source="automatic",
+            delivery_priority=delivery_priority,
+            delivery_queue=delivery_queue,
         )
         tokens.append(token)
     return {"madhunetra_encounters_queued": len(tokens), "madhunetra_job_tokens": tokens}

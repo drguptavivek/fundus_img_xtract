@@ -20,6 +20,7 @@ from models import (
 )
 from remidio_api_integration.models import ProjectUploadProfileRemidioApiBinding, RemidioApiSourceRule
 from remidio_api_integration.ingest import ingest_staged_files
+
 from remidio_api_integration.persistence import align_saved_encounter_names, refresh_linked_tabular_data, upsert_exam_payloads
 from remidio_api_integration.validation import extract_exam_payloads
 from project_configuration.models import ProjectLabUnit
@@ -33,6 +34,31 @@ from upload_profiles.models import (
 )
 from upload_profiles.service import UPLOAD_KIND_ENCOUNTER_SET
 
+
+def test_prospective_ingest_publishes_each_exam_after_commit(monkeypatch):
+    from types import SimpleNamespace
+    from remidio_api_integration import ingest
+
+    events = []
+    db = SimpleNamespace(commit=lambda: events.append("committed"))
+
+    def select_exams(*args, newest_first, **kwargs):
+        assert newest_first
+        return [SimpleNamespace(remidio_exam_id=exam_id, images=[], reports=[]) for exam_id in (2, 1)]
+
+    def ingest_exam(*args, exam, **kwargs):
+        events.append(("ingested", exam.remidio_exam_id))
+        return {"id": exam.remidio_exam_id}
+
+    monkeypatch.setattr(ingest, "_select_exams", select_exams)
+    monkeypatch.setattr(ingest, "_ingest_exam", ingest_exam)
+
+    ingest_staged_files(
+        db, connection_id=1, client=None, payload={},
+        on_exam_committed=lambda exam: events.append(("queued", exam["id"])),
+    )
+
+    assert events == [("ingested", 2), "committed", ("queued", 2), ("ingested", 1), "committed", ("queued", 1)]
 
 class FakeRemidioClient:
     def __init__(self):

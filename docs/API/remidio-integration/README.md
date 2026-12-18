@@ -27,6 +27,12 @@ Remidio ZIP uploads remain separate. ZIP task defaults are configured on Upload 
 
 Remidio API imports use the saved `patient.patient_name` for the local encounter name whenever available. A generated `Remidio Patient <id>` name is used when the source omits the name. Metadata refreshes use the saved name if a later pull omits it.
 
+## Scheduled intake and recovery
+
+The database-backed `remidio-api-prospective-sync-minutely` schedule checks active projects every minute, around the clock. It re-lists today and yesterday, imports the newest pending exams first, and skips route/date work that is already queued or running. Each saved exam is offered immediately to the project's on-image-received glaucoma rules and automatic DR/DME workflow. The field encounter API reads the saved WAI results as soon as the inference worker persists them.
+
+The separate `remidio-api-self-heal-daily` and `remidio-api-audit-weekly` schedules re-list the last 8 and 30 calendar days (including today) at 01:35 UTC daily and 02:05 UTC Sunday, respectively.
+
 ## MRN corrections
 
 A live date-range or latest-patient pull, including scheduled project sync, reconciles a nonblank MRN with the existing encounter links for the same Remidio connection and exam ID. It updates the local MRN and the hospital UHID in patient metadata, where present. The existing encounter, images, reports, and grading associations are reused. Blank MRNs keep the last known value, and dry runs make no changes. To recover a historical correction, sync the exam's original date for its Remidio site.

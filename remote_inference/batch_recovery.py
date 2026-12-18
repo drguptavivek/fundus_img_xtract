@@ -89,14 +89,19 @@ def cleanup_abandoned_batches(db, snapshot, *, now=None, token=None, apply=False
 def broker_snapshot(app):
     """Read queued and unacknowledged Redis messages without consuming any."""
     import base64
-    from utils.celery_queue_config import CELERY_TASK_ROUTES, CELERY_TASK_DEFAULT_QUEUE
+    from utils.celery_queue_config import (
+        CELERY_TASK_DEFAULT_QUEUE, CELERY_TASK_ROUTES, SCREENING_INFERENCE_QUEUE, SCREENING_INTAKE_QUEUE,
+    )
 
     messages = []
     with app.connection_for_read() as connection:
         if connection.transport.driver_type != "redis":
             raise ValueError("Queued-job cleanup requires Redis broker inspection.")
         channel = connection.default_channel
-        queues = {"celery", CELERY_TASK_DEFAULT_QUEUE, *(route["queue"] for route in CELERY_TASK_ROUTES.values())}
+        queues = {
+            "celery", CELERY_TASK_DEFAULT_QUEUE, SCREENING_INTAKE_QUEUE, SCREENING_INFERENCE_QUEUE,
+            *(route["queue"] for route in CELERY_TASK_ROUTES.values()),
+        }
         for queue in queues:
             for priority in channel.priority_steps:
                 messages.extend(channel.client.lrange(channel._q_for_pri(queue, priority), 0, -1))

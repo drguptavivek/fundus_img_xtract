@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from celery_app import celery_app
 from iitk_api_integration.service import (
+    SELF_HEAL_AUDIT_DAYS,
+    SELF_HEAL_DAILY_DAYS,
     queue_active_config_syncs,
+    queue_self_heal_syncs,
     recover_stale_config_syncs,
     resync_incomplete_sessions,
     sync_config,
@@ -15,8 +18,16 @@ from iitk_api_integration.service import (
     bind=True,
     acks_late=True,
 )
-def run_iitk_config_sync_task(self, config_id: int, full: bool = False) -> dict:
+def run_iitk_config_sync_task(
+    self, config_id: int, full: bool = False, since_date: str | None = None, *, prospective: bool = False,
+) -> dict:
     _ = self
+    if since_date:
+        from datetime import date
+
+        return sync_config(config_id, full=full, since_date=date.fromisoformat(since_date))
+    if prospective:
+        return sync_config(config_id, prospective=True)
     return sync_config(config_id, full=full)
 
 
@@ -40,6 +51,20 @@ def queue_active_iitk_syncs_task(self) -> dict:
         return queue_active_config_syncs()
     except Exception as exc:
         raise self.retry(exc=exc, countdown=5) from exc
+
+
+@celery_app.task(name="celery_tasks.tasks.iitk_tasks.queue_iitk_daily_self_heal_task", bind=True, acks_late=True)
+def queue_iitk_daily_self_heal_task(self) -> dict:
+    """Re-list the last few days for every active IITK project (DB-backed beat)."""
+    _ = self
+    return queue_self_heal_syncs(days=SELF_HEAL_DAILY_DAYS, mode="self_heal_daily")
+
+
+@celery_app.task(name="celery_tasks.tasks.iitk_tasks.queue_iitk_weekly_audit_task", bind=True, acks_late=True)
+def queue_iitk_weekly_audit_task(self) -> dict:
+    """Re-list a wider window weekly so late-uploaded sessions are not missed."""
+    _ = self
+    return queue_self_heal_syncs(days=SELF_HEAL_AUDIT_DAYS, mode="self_heal_weekly_audit")
 
 
 @celery_app.task(

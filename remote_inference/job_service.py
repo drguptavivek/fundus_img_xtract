@@ -126,6 +126,10 @@ def is_job_resumable(job: Job, items: list[JobItem], *, now=None) -> bool:
     if not unfinished:
         return False
     cutoff = (now or utcnow()) - STALE_AFTER
+    if job.updated_at is not None and job.updated_at > cutoff:
+        return False
+    if any(item.finished_at is not None and item.finished_at > cutoff for item in items):
+        return False
     processing = [item for item in unfinished if item.state == "processing"]
     if processing:
         return all(item.started_at is not None and item.started_at <= cutoff for item in processing)
@@ -137,7 +141,16 @@ def resume_interrupted_wadhwani_job(*, job_token: str, user_id: int) -> Mutation
     allowed_lab_ids = get_user_lab_unit_ids(user_id)
     if not allowed_lab_ids:
         return MutationResult(False, "You are not assigned to any lab units for this batch.", 403)
+    return _resume_job(job_token=job_token, user_id=user_id, allowed_lab_ids=allowed_lab_ids)
 
+
+def resume_interrupted_wadhwani_job_system(*, job_token: str, delivery_priority: int) -> MutationResult:
+    """Resume a stale batch from scheduled self-heal; no user lab scoping applies."""
+    return _resume_job(job_token=job_token, user_id=None, allowed_lab_ids=None, delivery_priority=delivery_priority)
+
+
+def _resume_job(*, job_token: str, user_id: int | None, allowed_lab_ids: set[int] | None,
+                delivery_priority: int | None = None) -> MutationResult:
     with transaction_scope() as db:
         job = db.execute(
             select(Job).where(Job.token == job_token).with_for_update()
@@ -162,7 +175,7 @@ def resume_interrupted_wadhwani_job(*, job_token: str, user_id: int) -> Mutation
             ).all()
             if row[0] is not None
         }
-        if not task_lab_ids or not task_lab_ids.issubset(allowed_lab_ids):
+        if allowed_lab_ids is not None and (not task_lab_ids or not task_lab_ids.issubset(allowed_lab_ids)):
             return MutationResult(False, "You do not have access to every unfinished task in this batch.", 403)
 
         abandoned_runs = db.execute(
@@ -195,6 +208,7 @@ def resume_interrupted_wadhwani_job(*, job_token: str, user_id: int) -> Mutation
             job_token,
             task_ids,
             user_id=requested_by_user_id,
+            delivery_priority=delivery_priority,
         )
     except Exception:
         with transaction_scope() as db:

@@ -283,3 +283,11 @@ def run_legacy_zip_wai_task(job_token: str, user_id: int | None = None, hospital
     """Only explicitly selected legacy ZIPs; never called by ingestion or Beat."""
     from remote_inference.legacy_zip.service import process_job
     process_job(job_token, user_id)
+
+
+@celery_app.task(name="celery_tasks.tasks.wadhwani_tasks.run_wai_self_heal_task", bind=True, acks_late=True)
+def run_wai_self_heal_task(self, days: int = 2) -> dict:
+    """Resume stale WAI batches and backfill recent gaps for automation-enabled projects (DB-backed beat)."""
+    from remote_inference.self_heal_service import run_self_heal
+
+    return run_self_heal(days=days, required_node=self.request.hostname)

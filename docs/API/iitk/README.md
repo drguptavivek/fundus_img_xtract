@@ -378,7 +378,11 @@ The project-scoped controls are under **Admin -> Upload Projects -> select the
 project -> IITK API Intake**. **Sync recent records** runs the normal one-day
 overlap. **Reconcile full history** passes `full=true` and revisits every
 available session so corrected historical metadata and inventories are applied.
-The scheduled incremental sync runs hourly at 08:05 through 17:05 IST.
+The DB-backed `iitk-api-prospective-sync-minutely` schedule checks all active
+configurations every minute, around the clock. Its normal one-day overlap
+prioritizes new and changed sessions and leaves matching inventories for the
+scheduled audits. Each import with new or updated images is offered to the
+project's configured automatic WAI workflows after saving the images.
 
 Existing IITK rows imported before task eligibility was enabled can be repaired
 per project with a preview-first command. The apply mode accepts only the exact
@@ -396,16 +400,13 @@ EncounterSets receive image tasks through normal verification. Already verified
 EncounterSets must use the audited reopen/reverify workflow if their frozen
 package is missing image tasks.
 
-The database-backed Celery Beat schedule runs at minute `30`, UTC hours
-`1-12`, which is exactly hourly from 07:00 through 18:00 IST. It dispatches
-one maintenance-queue task for every active project configuration. A running
-sync refreshes its database heartbeat during pagination, inventory work, and
-each committed session. A separate maintenance-only check runs every five
-minutes and requeues only locks whose heartbeat has stopped for 15 minutes.
-This recovers worker/container interruptions without overlapping an active sync
-or adding requests during healthy operation. Outside 07:00 through 18:00 IST,
-the check clears a stale lock but defers its API work to the next scheduled
-business-hours dispatch.
+`iitk-api-self-heal-daily` re-lists 8 calendar days at 01:50 UTC each day.
+`iitk-api-audit-weekly` re-lists 30 calendar days at 02:20 UTC on Sundays.
+Both include today, revisit image inventories, and preserve the incremental
+sync cursor. Minute polls skip configurations with a fresh heartbeat and expire
+after one minute if still queued. A running sync refreshes its heartbeat during
+pagination, inventory work, and session commits. A separate five-minute check
+clears heartbeats older than 15 minutes so the next minute poll can retry them.
 
 The retired `GET /admin/iitk` URL redirects to `GET /admin/upload-projects`.
 Imported records appear in the existing EncounterSet browser with an `IITK

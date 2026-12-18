@@ -7,7 +7,7 @@ session link records how many images the source had against how many landed
 locally - so "retry because data looks incomplete" can target the actual gap
 rather than blindly re-running a window.
 
-IITK has no AI models, so encounters from this source carry no inference.
+Any automatic inference is determined by the project's workflow configuration.
 """
 from __future__ import annotations
 

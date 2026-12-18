@@ -126,18 +126,14 @@ def _report_url(encounter: PatientEncounters) -> str:
 
 
 def _ai_for(db, encounter: PatientEncounters, *, source: str, project_id: int):
-    # IITK has no AI models configured, so those encounters legitimately carry no
-    # inference at all. The client renders an encounter without an AI section
-    # rather than treating the absence as an error.
-    if source == SOURCE_IITK:
-        return ()
-    statuses = list(dr_dme_statuses(db, encounter, workflow_enabled=_dr_dme_enabled(db, project_id)))
+    manual_supported = source != SOURCE_IITK
+    statuses = list(dr_dme_statuses(db, encounter, workflow_enabled=manual_supported and _dr_dme_enabled(db, project_id)))
     statuses.append(
         glaucoma_status(
-            db, encounter, workflow_enabled=project_allows_manual_wadhwani(db, project_id)
+            db, encounter, workflow_enabled=manual_supported and project_allows_manual_wadhwani(db, project_id)
         )
     )
-    return tuple(statuses)
+    return tuple(status for status in statuses if manual_supported or status.run_status != "not_requested")
 
 
 def list_daily_encounters(db, *, user, project_id: int, date_value: str) -> list[FieldEncounterRowDTO]:

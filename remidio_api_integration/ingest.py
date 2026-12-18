@@ -65,6 +65,7 @@ def ingest_staged_files(
     client: RemidioClient,
     payload: dict[str, Any],
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    on_exam_committed: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     include_images = _bool(payload.get("include_images"), default=True)
     include_reports = _bool(payload.get("include_reports"), default=True)
@@ -72,7 +73,7 @@ def ingest_staged_files(
     limit = min(max(_optional_int(payload.get("limit")) or 20, 1), 200)
     allowed_binding_ids = _optional_int_set(payload.get("remidio_api_binding_ids"))
 
-    exams = _select_exams(db, connection_id=connection_id, payload=payload, limit=limit)
+    exams = _select_exams(db, connection_id=connection_id, payload=payload, limit=limit, newest_first=on_exam_committed is not None)
     summary = IngestSummary(exams_seen=len(exams))
     details: list[dict[str, Any]] = []
 
@@ -99,6 +100,9 @@ def ingest_staged_files(
             progress_callback=progress_callback,
         )
         details.append(exam_detail)
+        if on_exam_committed is not None and not dry_run:
+            db.commit()
+            on_exam_committed(exam_detail)
 
     return {
         "connection_id": connection_id,
@@ -109,7 +113,9 @@ def ingest_staged_files(
     }
 
 
-def _select_exams(db: Session, *, connection_id: int, payload: dict[str, Any], limit: int) -> list[RemidioExam]:
+def _select_exams(
+    db: Session, *, connection_id: int, payload: dict[str, Any], limit: int, newest_first: bool = False,
+) -> list[RemidioExam]:
     query = (
         db.query(RemidioExam)
         .options(
@@ -158,7 +164,11 @@ def _select_exams(db: Session, *, connection_id: int, payload: dict[str, Any], l
             )
         )
 
-    return query.order_by(RemidioExam.exam_date.asc().nullslast(), RemidioExam.id.asc()).populate_existing().limit(limit).all()
+    if newest_first:
+        ordering = (RemidioExam.exam_date.desc().nullslast(), RemidioExam.id.desc())
+    else:
+        ordering = (RemidioExam.exam_date.asc().nullslast(), RemidioExam.id.asc())
+    return query.order_by(*ordering).populate_existing().limit(limit).all()
 
 
 def _exam_is_excluded():

@@ -14,11 +14,14 @@ def test_processing_job_becomes_resumable_only_after_processing_item_is_stale():
         status="processing",
         updated_at=now - timedelta(minutes=10),
     )
-    active_item = SimpleNamespace(state="processing", started_at=now - timedelta(minutes=1))
-    stale_item = SimpleNamespace(state="processing", started_at=now - timedelta(minutes=10))
+    active_item = SimpleNamespace(state="processing", started_at=now - timedelta(minutes=1), finished_at=None)
+    stale_item = SimpleNamespace(state="processing", started_at=now - timedelta(minutes=10), finished_at=None)
 
     assert job_service.is_job_resumable(job, [active_item], now=now) is False
     assert job_service.is_job_resumable(job, [stale_item], now=now) is True
+
+    last_completion = SimpleNamespace(state="ok", started_at=now - timedelta(minutes=10), finished_at=now)
+    assert job_service.is_job_resumable(job, [stale_item, last_completion], now=now) is False
 
 
 def test_resume_interrupted_job_preserves_completed_items_and_requeues_unfinished(

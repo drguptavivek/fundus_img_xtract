@@ -5,6 +5,8 @@ from fnmatch import fnmatch
 CELERY_TASK_DEFAULT_QUEUE = "default"
 CELERY_TASK_DEFAULT_EXCHANGE = "default"
 CELERY_TASK_DEFAULT_ROUTING_KEY = "default"
+SCREENING_INTAKE_QUEUE = "screening_intake"
+SCREENING_INFERENCE_QUEUE = "screening_inference"
 
 CELERY_TASK_ROUTES = {
     "celery_tasks.tasks.cve_tasks.*": {"queue": "maintenance"},

@@ -1,6 +1,6 @@
 COMPOSE ?= docker compose
 TAIL ?= 200
-CELERY_SERVICES ?= celery-ocr-worker celery-general-worker celery-s3-worker celery-beat
+CELERY_SERVICES ?= celery-ocr-worker celery-general-worker celery-screening-intake-worker celery-screening-inference-worker celery-s3-worker celery-beat
 SERVICES ?= web $(CELERY_SERVICES)
 BUILDERS ?= web-venv-builder ocr-venv-builder general-venv-builder beat-venv-builder
 WEB_REF ?= HEAD
@@ -61,12 +61,12 @@ rollover-web: ## Roll web through HAProxy. Set RELEASE_REF or UPDATE_ARGS=--chec
 	$(UPDATE_RELEASE) --scope web $(UPDATE_ARGS) $(WEB_UPDATE_ARGS)
 
 .PHONY: update-celery
-update-celery: ## Cut over the general, OCR, and S3 workers and Beat to RELEASE_REF.
+update-celery: ## Cut over all Celery workers and Beat to RELEASE_REF.
 	$(UPDATE_RELEASE) --scope celery $(UPDATE_ARGS)
 
 .PHONY: rollover-workers update-workers
 update-workers: rollover-workers
-rollover-workers: ## Cut over the general, OCR, and S3 workers to RELEASE_REF.
+rollover-workers: ## Cut over all Celery workers to RELEASE_REF.
 	$(UPDATE_RELEASE) --scope workers $(UPDATE_ARGS)
 
 .PHONY: update-all

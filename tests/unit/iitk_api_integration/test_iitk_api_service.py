@@ -472,12 +472,34 @@ def test_disabled_non_iitk_project_does_not_show_iitk_target_warning(db_session)
     assert context["iitk_project_readiness_error"] is None
 
 
-def test_iitk_business_hours_schedule_is_seeded(db_session):
-    row = db_session.query(CeleryBeatSchedule).filter_by(name="IITK API EncounterSet Sync Hourly IST Business Hours").one()
-    assert row.queue == "maintenance"
-    assert row.crontab_minute == "35"
-    assert row.crontab_hour == "2-11"
+def test_iitk_minutely_schedule_is_seeded(db_session):
+    row = db_session.query(CeleryBeatSchedule).filter_by(name="iitk-api-prospective-sync-minutely").one()
+    assert row.queue == "screening_intake"
+    assert row.crontab_minute == "*"
+    assert row.crontab_hour == "*"
     assert row.task_name == "celery_tasks.tasks.iitk_tasks.queue_active_iitk_syncs_task"
+
+
+def test_iitk_windowed_audit_preserves_incremental_cursor(db_session, core_test_data, app, monkeypatch):
+    from iitk_api_integration import service
+
+    runtime = setup_config(db_session, core_test_data)
+    config = db_session.get(IITKApiProjectConfig, runtime.id)
+    previous_sync = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    config.last_success_at = previous_sync
+    db_session.flush()
+    monkeypatch.setattr(service, "_runtime_from_row", lambda row: runtime)
+    monkeypatch.setattr(service, "IITKClient", lambda *args, **kwargs: object())
+    monkeypatch.setattr(service, "_collect_sessions", lambda *args, **kwargs: {})
+
+    service.sync_config(runtime.id, since_date=datetime(2026, 8, 1, tzinfo=timezone.utc).date())
+    db_session.refresh(config)
+    assert config.last_success_at == previous_sync
+    assert config.sync_started_at is None
+
+    service.sync_config(runtime.id)
+    db_session.refresh(config)
+    assert config.last_success_at > previous_sync
 
 
 def test_iitk_stale_recovery_schedule_is_seeded(db_session):
@@ -505,7 +527,7 @@ def test_only_stale_iitk_heartbeat_locks_are_reclaimed(db_session, core_test_dat
     assert recent.sync_started_at == now - timedelta(minutes=14)
 
 
-def test_stale_recovery_does_not_queue_api_sync_outside_business_hours(
+def test_stale_recovery_leaves_queueing_to_minutely_poll(
     db_session, core_test_data, app, monkeypatch
 ):
     runtime = setup_config(db_session, core_test_data)

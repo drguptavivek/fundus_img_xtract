@@ -183,20 +183,7 @@ def make_celery_app() -> Celery:
             "schedule": 300.0,
         }
 
-        beat_schedule["remidio-api-prospective-sync-hourly"] = {
-            "task": "celery_tasks.tasks.remidio_tasks.queue_remidio_api_prospective_project_syncs_task",
-            "schedule": crontab(minute=5, hour="*"),
-        }
-
-        beat_schedule["remidio-api-self-heal-daily"] = {
-            "task": "celery_tasks.tasks.remidio_tasks.queue_remidio_api_daily_self_heal_task",
-            "schedule": crontab(minute=35, hour="1"),
-        }
-
-        beat_schedule["remidio-api-audit-weekly"] = {
-            "task": "celery_tasks.tasks.remidio_tasks.queue_remidio_api_weekly_audit_task",
-            "schedule": crontab(minute=5, hour="2", day_of_week="0"),
-        }
+        # Remidio's minute pulls and audits are managed in celery_beat_schedules.
 
         # Cleanup old package scans - daily at 4 AM UTC
         beat_schedule["package-update-cleanup-daily"] = {

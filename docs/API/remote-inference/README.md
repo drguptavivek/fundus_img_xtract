@@ -10,7 +10,11 @@ Existing and new projects are disabled by default until an administrator explici
 
 Automated options are derived from active Upload Profiles assigned to the project. Direct Image requires that upload kind and disease in the profile. EncounterSet requires the upload kind plus an image-level grading scheme in an active EncounterSet configuration/package. Enabled Wadhwani models must be explicitly linked to the disease.
 
-The current automated execution hooks are Direct Image and EncounterSet. Remidio API and Remidio ZIP profiles that ingest as EncounterSets are therefore configured through the EncounterSet row. Classical Remidio encounters and Pregraded uploads are not offered as automated options because those paths do not yet have a safe post-ingest Wadhwani execution hook.
+The automated execution hooks are Direct Image and EncounterSet. Configure Remidio API, IITK API, and Remidio ZIP profiles that ingest as EncounterSets through the EncounterSet row. Classical Remidio encounters and Pregraded uploads do not currently have post-ingest Wadhwani hooks.
+
+The database-backed `wai-inference-self-heal` schedule runs every 20 minutes on the `wadhwani` queue, alongside manual WAI work. It checks Celery workers and the Redis broker before resuming interrupted Wadhwani batches. Its backfill scans a two-day window for projects with automatic inference configured, including encounters awaiting verification. A checkpoint carries the scan forward when a run reaches 2,000 encounters.
+
+Minute Remidio and IITK pulls use the dedicated `screening_intake` worker, which defaults to two slots (`CELERY_SCREENING_INTAKE_CONCURRENCY`). Inference submitted by those pulls uses the dedicated `screening_inference` worker, which defaults to one slot (`CELERY_SCREENING_INFERENCE_CONCURRENCY`). Start both dedicated workers with the new release before applying the schedule migrations. Intake and maintenance still honor the source sync locks for overlapping work on the same configuration.
 
 ## Read project automated workflows
 

@@ -1,6 +1,7 @@
 /* Grader PWA service worker (rendered by Flask so asset versions match the layout).
  * Caches the app shell only. Every /api/ call, every image, and every authenticated
  * page goes to the network - no PHI ever enters CacheStorage. */
+/* storage-origins: {{ storage_origins_hash }} */
 const VERSION = {{ pwa_version|tojson }};
 const SHELL_CACHE = `grader-shell-${VERSION}`;
 const OFFLINE_URL = {{ offline_url|tojson }};
@@ -90,9 +91,12 @@ function needsAuth(url, request) {
   if (path === {{ login_url|tojson }} || path === OFFLINE_URL || path.startsWith('/static/')) return false;
   return path.startsWith('/grader/') || path.startsWith('/api/') || path.startsWith('/media/');
 }
-async function withAuth(request, current) {
+async function withAuth(request, current, extraHeaders) {
   const headers = new Headers(request.headers);
   headers.set('Authorization', 'Bearer ' + current.access_token);
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
+  }
   // Navigation requests use browser-managed redirects (``manual`` in Edge and
   // other Chromium browsers).  Preserve that mode: following the redirect
   // inside the worker produces a redirected Response that respondWith() is
@@ -101,19 +105,54 @@ async function withAuth(request, current) {
   if (request.method !== 'GET' && request.method !== 'HEAD') init.body = await request.clone().arrayBuffer();
   return new Request(request.url, init);
 }
-async function authenticatedFetch(request) {
+async function authenticatedFetch(request, extraHeaders) {
   let current = await loadTokens();
   if (!current || !current.access_token) return fetch(request);
   if (current.expires_at && Date.now() > current.expires_at - 5000) current = (await refreshTokens()) || current;
-  let response = await fetch(await withAuth(request, current));
+  let response = await fetch(await withAuth(request, current, extraHeaders));
   if (response.status === 401) {
     let payload = null;
     try { payload = await response.clone().json(); } catch (_) {}
     const code = String(payload && (payload.error && payload.error.code || payload.error || payload.message) || '');
     if (!/reauth_required/.test(code)) {
       const refreshed = await refreshTokens();
-      if (refreshed) response = await fetch(await withAuth(request, refreshed));
+      if (refreshed) response = await fetch(await withAuth(request, refreshed, extraHeaders));
     }
+  }
+  return response;
+}
+function withLocalSource(request) {
+  const localUrl = new URL(request.url);
+  localUrl.searchParams.set('source', 'local');
+  return new Request(localUrl.toString(), {
+    method: request.method,
+    headers: new Headers(request.headers),
+    credentials: 'same-origin',
+    redirect: request.redirect,
+    cache: request.cache,
+  });
+}
+function isAllowedCloudUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:') return true;
+    return parsed.protocol === 'http:' && self.location.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+async function authenticatedMediaFetch(request) {
+  const response = await authenticatedFetch(request, {'X-Media-Delivery': 'url'});
+  if (response.ok && response.headers.get('X-Media-Delivery') === 'url') {
+    try {
+      const data = await response.json();
+      if (data && typeof data.url === 'string' && isAllowedCloudUrl(data.url)) {
+        const fetchMode = request.mode === 'cors' ? 'cors' : 'no-cors';
+        const cloudResp = await fetch(data.url, {mode: fetchMode, credentials: 'omit'});
+        if (fetchMode === 'no-cors' || cloudResp.ok) return cloudResp;
+      }
+    } catch (_) {}
+    return authenticatedFetch(withLocalSource(request));
   }
   return response;
 }
@@ -144,7 +183,11 @@ self.addEventListener('fetch', event => {
 
   // API and media: never cached; authenticated when a token is held.
   if (needsAuth(url, request)) {
-    event.respondWith(authenticatedFetch(request));
+    if (url.pathname.startsWith('/media/')) {
+      event.respondWith(authenticatedMediaFetch(request));
+    } else {
+      event.respondWith(authenticatedFetch(request));
+    }
     return;
   }
 

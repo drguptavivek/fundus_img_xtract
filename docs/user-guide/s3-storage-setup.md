@@ -12,7 +12,7 @@ This guide explains how to configure S3-compatible cloud object storage for **Gl
     - Select another active Global Storage profile, or
     - Add, test, edit/rotate, and bind a Project-Specific bucket owned exclusively by that project.
   - Changes apply **forward-only**: historical objects remain pinned to their original bucket and stay readable indefinitely, even if the old bucket is later deactivated or archived (`is_readable=true`).
-- **Zero-Proxy Presigned Delivery:** Synced web media and split PDFs are served via short-lived time-bucketed **HTTP 307 presigned redirects** (`Cache-Control: private, no-cache` on the redirect, `private, max-age=300` on immutable `.g<gen>` cloud objects). The canvas PII editor loads authorized same-origin local bytes (`?source=local`) so masking never breaks on bucket CORS. Mobile APIs opt into 307 redirects via `X-Media-Delivery: redirect` (returning raw bytes by default for legacy mobile clients).
+- **Zero-Proxy Presigned Delivery:** Synced web media and split PDFs are served via short-lived time-bucketed **HTTP 307 presigned redirects** (`Cache-Control: private, no-cache` on the redirect, `private, max-age=300` on immutable `.g<gen>` cloud objects). The canvas PII editor loads authorized same-origin local bytes (`?source=local`) so masking never breaks on bucket CORS. The Grader PWA (`/grader/`) Service Worker uses `X-Media-Delivery: url` + direct `no-cors` S3 fetch (with automatic `?source=local` fallback) so `/grader/` gets zero-proxy S3 delivery without requiring S3 bucket CORS configuration. Mobile APIs opt into 307 redirects via `X-Media-Delivery: redirect` (returning raw bytes by default for legacy mobile clients).
 
 ## Supported Providers
 

@@ -167,12 +167,40 @@ def test_web_presigned_307_source_local_inv2_inv3_and_dynamic_csp(app, db_sessio
         assert r_local.status_code == 200
         assert r_local.mimetype == "image/jpeg"
 
+        # 3b. X-Media-Delivery: url returns JSON presigned URL for Grader PWA SW,
+        # while ?source=local still forces local bytes even with X-Media-Delivery: url.
+        r_url = client.get(
+            f"/media/encounter_set/img/{esi.uuid}",
+            headers={"X-Media-Delivery": "url"},
+        )
+        assert r_url.status_code == 200
+        assert r_url.mimetype == "application/json"
+        url_payload = r_url.get_json()
+        assert url_payload["url"].startswith("https://storage.googleapis.com/deliv-gcs-bkt/eyeimgmgr/")
+        assert r_url.headers["X-Media-Delivery"] == "url"
+        assert r_url.headers["X-Media-Source"] == "cloud"
+        assert r_url.headers["Cache-Control"] == "private, no-store"
+        assert "X-Media-Delivery" in r_url.headers.get("Vary", "")
+
+        r_local_url_hdr = client.get(
+            f"/media/encounter_set/img/{esi.uuid}?source=local",
+            headers={"X-Media-Delivery": "url"},
+        )
+        assert r_local_url_hdr.status_code == 200
+        assert r_local_url_hdr.mimetype == "image/jpeg"
+
         # 4. INV-2: Once edited_filename is set locally without s3_object_key_edited, NEVER redirect to unedited cloud key!
         esi.edited_filename = "edited_orig.jpg"
         esi.s3_object_key_edited = None
         db_session.flush()
         r_inv2 = client.get(f"/media/encounter_set/img/{esi.uuid}")
         assert r_inv2.status_code == 200  # Served local edited bytes, NOT 307 to orig.g1.jpg!
+        r_inv2_url = client.get(
+            f"/media/encounter_set/img/{esi.uuid}",
+            headers={"X-Media-Delivery": "url"},
+        )
+        assert r_inv2_url.status_code == 200
+        assert r_inv2_url.mimetype == "image/jpeg"
 
         # Once edited key syncs, redirects to edited key!
         esi.s3_object_key_edited = f"{folder_rel}/edited_orig.g2.jpg"
@@ -200,7 +228,7 @@ def test_web_presigned_307_source_local_inv2_inv3_and_dynamic_csp(app, db_sessio
         assert "frame-src 'self' https://storage.googleapis.com" in csp
         assert "https://storage.googleapis.com" in csp.split("connect-src")[1].split(";")[0]
 
-        # 8. Mobile opt-in header gating (default raw bytes vs X-Media-Delivery: redirect -> 307)
+        # 8. Mobile opt-in header gating (default raw bytes vs X-Media-Delivery: redirect/url)
         with app.test_request_context("/api/mobile/v1/field/encounters/x/report"):
             assert should_force_local_delivery(mobile_opt_in=True) is True
             assert try_presigned_redirect(db_session, att, mobile_opt_in=True) is None
@@ -212,6 +240,15 @@ def test_web_presigned_307_source_local_inv2_inv3_and_dynamic_csp(app, db_sessio
             mob_resp = try_presigned_redirect(db_session, att, mobile_opt_in=True)
             assert mob_resp is not None and mob_resp.status_code == 307
             assert "X-Media-Delivery" in mob_resp.headers.get("Vary", "")
+        with app.test_request_context(
+            "/api/mobile/v1/field/encounters/x/report",
+            headers={"X-Media-Delivery": "url"},
+        ):
+            assert should_force_local_delivery(mobile_opt_in=True) is False
+            mob_url_resp = try_presigned_redirect(db_session, att, mobile_opt_in=True)
+            assert mob_url_resp is not None and mob_url_resp.status_code == 200
+            assert mob_url_resp.headers["X-Media-Delivery"] == "url"
+            assert "archived-gcs-bkt" in mob_url_resp.get_json()["url"]
     finally:
         import shutil
 

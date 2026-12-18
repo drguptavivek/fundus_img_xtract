@@ -13,6 +13,7 @@ land back on the requested case after sign-in.
 
 from __future__ import annotations
 
+import hashlib
 from uuid import uuid4
 
 from flask import (
@@ -53,12 +54,27 @@ HISTORY_PER_PAGE = 20
 # Mirrors ``--bs-body-bg`` of the dark Bootstrap build (static/css/bootstrap.min.css)
 # so the splash and title bar match the page; the viewer stage itself stays black.
 THEME_COLOR = "#151c20"
-PWA_RELEASE = "v30"
+PWA_RELEASE = "v31"
 
 
 def pwa_version() -> str:
     version = current_app.config.get("ASSETS_VERSION", "") or ""
     return f"{version}-grader-pwa-{PWA_RELEASE}"
+
+
+def _storage_origins_hash() -> str:
+    """Return a short hash of readable S3 origins so adding a bucket refreshes sw.js."""
+    try:
+        from db_transaction_manager import get_db_session
+        from object_storage.resolver import get_readable_storage_origins
+
+        with get_db_session() as db:
+            origins = get_readable_storage_origins(db)
+        if origins:
+            return hashlib.sha256(" ".join(origins).encode("utf-8")).hexdigest()[:12]
+    except Exception:
+        pass
+    return "none"
 
 
 def _endpoints() -> dict[str, str]:
@@ -168,6 +184,7 @@ def service_worker():
         login_url=url_for("grader_pwa.login"),
         mobile_refresh_url=url_for("mobile_api.refresh"),
         pwa_version=pwa_version(),
+        storage_origins_hash=_storage_origins_hash(),
     )
     response = make_response(body)
     response.mimetype = "application/javascript"

@@ -71,7 +71,64 @@ def test_service_worker_is_public_scoped_and_caches_shell_only(client):
     # response and Edge reports a FetchEvent network error.
     assert "redirect: request.redirect" in body
     assert "redirect: 'follow'" not in body
+    assert "authenticatedMediaFetch" in body
+    assert "X-Media-Delivery" in body
+    assert "no-cors" in body
+    assert "credentials: 'omit'" in body
+    assert "'source'" in body
+    assert "/* storage-origins:" in body
     assert "/api/" not in json.loads(re.search(r"const SHELL_ASSETS = (\[.*?\]);", body, re.S).group(1)).__str__()
+
+
+def test_service_worker_updates_fingerprint_and_csp_for_readable_s3_origins(
+    client, db_session, monkeypatch
+):
+    import base64
+    import os
+    from uuid import uuid4
+
+    from object_storage.resolver import invalidate_origin_cache
+    from object_storage.service import create_storage_config
+    from tests.helpers.factories import UserFactory
+
+    monkeypatch.setenv("S3_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode("ascii"))
+    monkeypatch.setenv("S3_ENCRYPTION_KEY_ID", "k1")
+    invalidate_origin_cache()
+    try:
+        before_resp = client.get("/grader/sw.js")
+        assert before_resp.status_code == 200
+        before_body = before_resp.get_data(as_text=True)
+        before_match = re.search(r"/\* storage-origins: ([a-z0-9]+) \*/", before_body)
+        assert before_match is not None
+
+        admin = UserFactory.create_admin(db_session, username=f"sw_s3_admin_{uuid4().hex[:8]}")
+        create_storage_config(
+            db_session,
+            actor_user_id=admin.id,
+            scope="global",
+            name=f"Grader SW GCS {uuid4().hex[:6]}",
+            provider="gcp",
+            bucket_name="grader-sw-gcs-bkt",
+            region="asia-south1",
+            access_key="GOOG1E_SW",
+            secret_key="SW_SECRET",
+            set_default_global=True,
+        )
+        invalidate_origin_cache()
+
+        after_resp = client.get("/grader/sw.js")
+        assert after_resp.status_code == 200
+        after_body = after_resp.get_data(as_text=True)
+        after_match = re.search(r"/\* storage-origins: ([a-z0-9]+) \*/", after_body)
+        assert after_match is not None
+        assert after_match.group(1) != before_match.group(1)
+        assert after_match.group(1) != "none"
+
+        csp = after_resp.headers.get("Content-Security-Policy", "")
+        connect_src = csp.split("connect-src")[1].split(";")[0]
+        assert "https://storage.googleapis.com" in connect_src
+    finally:
+        invalidate_origin_cache()
 
 
 def test_pwa_pages_version_worker_registration_and_bypass_http_cache(client):

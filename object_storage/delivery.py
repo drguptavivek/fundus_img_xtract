@@ -20,7 +20,7 @@ import logging
 import re
 from typing import Any
 
-from flask import Response, redirect, request
+from flask import Response, jsonify, redirect, request
 
 from utils.log_sanitize import sanitize_log_value
 
@@ -37,14 +37,21 @@ def _sanitize_disposition_filename(filename: str | None) -> str:
     return clean[:120] or "file"
 
 
+def _requested_media_delivery() -> str:
+    """Return the normalized ``X-Media-Delivery`` header, or ``""`` outside request context."""
+    try:
+        return (request.headers.get("X-Media-Delivery") or "").strip().lower()
+    except RuntimeError:
+        return ""
+
+
 def should_force_local_delivery(*, mobile_opt_in: bool = False) -> bool:
-    """Return True when the current HTTP request should bypass 307 cloud redirects."""
+    """Return True when the current HTTP request should bypass cloud presigned delivery."""
     try:
         if (request.args.get("source") or "").strip().lower() == "local":
             return True
         if mobile_opt_in:
-            header_val = (request.headers.get("X-Media-Delivery") or "").strip().lower()
-            return header_val != "redirect"
+            return _requested_media_delivery() not in {"redirect", "url"}
     except RuntimeError:
         # Outside Flask request context
         return mobile_opt_in
@@ -110,6 +117,17 @@ def try_presigned_redirect(
             sanitize_log_value(exc),
         )
         return None
+
+    delivery_mode = _requested_media_delivery()
+    if delivery_mode == "url":
+        resp = jsonify({"url": url})
+        resp.headers["Cache-Control"] = "private, no-store"
+        resp.headers["X-Media-Source"] = "cloud"
+        resp.headers["X-Media-Delivery"] = "url"
+        resp.headers["Vary"] = "Authorization, X-Media-Delivery"
+        if variant in ("thumbnail", "edited_thumbnail"):
+            resp.headers["X-Thumbnail"] = "true"
+        return resp
 
     resp = redirect(url, code=307)
     # Revalidate auth at Flask on every navigation while letting browser cache the

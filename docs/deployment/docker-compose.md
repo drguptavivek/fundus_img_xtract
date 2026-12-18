@@ -49,8 +49,8 @@ Once the primary is running the new release and passes health checks, switch it 
 Run from the deployment checkout with the local HAProxy override active:
 
 ```sh
-make update-web WEB_UPDATE_ARGS=--check
-make update-web
+make rollover-web UPDATE_ARGS=--check
+make rollover-web
 ```
 
 Both commands stage a snapshot of the selected Git commit. Set `WEB_REF=upstream/main` to use a fetched upstream commit without changing the checkout first. The builder uses the release's `requirements-web.txt` and reuses the dependency volume for identical requirements. Configuration, uploaded files, and logs remain mounted from the deployment checkout.
@@ -63,12 +63,14 @@ Releases and previous local Compose settings are retained under `backups/web-dep
 
 | Target | What it replaces |
 | --- | --- |
-| `make update-web` | Web via the HAProxy standby. |
-| `make update-workers` | The dedicated S3 worker, general worker, and OCR worker. Use this for task code changes when the schedule and web code stay the same. |
+| `make rollover-web` | Web via the HAProxy standby. |
+| `make rollover-workers` | The dedicated S3 worker, general worker, and OCR worker. Use this for task code changes when the schedule and web code stay the same. |
 | `make update-celery` | The dedicated S3 worker, general worker, OCR worker, and Beat as one group. |
 | `make update-all` | Celery first, then web, using the same commit and deployment lock. |
 
 Set `RELEASE_REF=<commit>` to select a release. The targets default to `HEAD` and accept `UPDATE_ARGS=--check` to stage and verify without replacing live containers. They use the current runtime images and build or reuse dependency volumes by requirements checksum. Build any changed system images and apply compatible database migrations separately before the cutover. Use `update-celery` when Beat needs to load a changed schedule. A worker-only cutover keeps web serving as Redis holds queued jobs during the brief worker pause.
+
+The `update-web` and `update-workers` names remain available for existing scripts.
 
 The Celery cutover requires the dedicated S3 service to be the sole consumer of `s3_sync` in the proposed Compose settings. It prepares the environments, saves the Compose override, warm-stops the worker group and Beat, recreates them, and checks the replacement queues, task registration, and Beat startup. Use `make update-celery UPDATE_ARGS=--check` to verify imports before a live change. HAProxy and the standby checks are part of web cutovers. If the Celery cutover fails after changing the override, use the saved override path to identify the previous release settings.
 

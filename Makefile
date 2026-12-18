@@ -55,16 +55,18 @@ restart: ## Restart the main application services.
 restart-web: ## Restart only the web container (runs alembic upgrade head on the live DB).
 	$(COMPOSE) restart web
 
-.PHONY: update-web
-update-web: ## Roll web through HAProxy. Set RELEASE_REF or UPDATE_ARGS=--check to stage only.
+.PHONY: rollover-web update-web
+update-web: rollover-web
+rollover-web: ## Roll web through HAProxy. Set RELEASE_REF or UPDATE_ARGS=--check to stage only.
 	$(UPDATE_RELEASE) --scope web $(UPDATE_ARGS) $(WEB_UPDATE_ARGS)
 
 .PHONY: update-celery
 update-celery: ## Cut over the general, OCR, and S3 workers and Beat to RELEASE_REF.
 	$(UPDATE_RELEASE) --scope celery $(UPDATE_ARGS)
 
-.PHONY: update-workers
-update-workers: ## Cut over the general, OCR, and S3 workers to RELEASE_REF.
+.PHONY: rollover-workers update-workers
+update-workers: rollover-workers
+rollover-workers: ## Cut over the general, OCR, and S3 workers to RELEASE_REF.
 	$(UPDATE_RELEASE) --scope workers $(UPDATE_ARGS)
 
 .PHONY: update-all

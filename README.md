@@ -282,7 +282,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [JavaScript Guidance](docs/10-DEVELOP/JavaScript_Guidance.md) - Authentication, CSRF protection, file organization, and template integration
 - [Logging System](docs/10-DEVELOP/logging.md) - Complete logging infrastructure with dedicated loggers, debug mode, and configuration
 - [Gunicorn Deployment](docs/10-DEVELOP/GUNICORN.md) - Running the application with Gunicorn in production
-- [Docker Compose Deployment](docs/deployment/docker-compose.md) - Container environments and fixed-port HAProxy cutovers
+- [Docker Compose Deployment](docs/deployment/docker-compose.md) - Release builds, isolated dependency environments, rolling cutovers, and rollback
 - [Playwright Testing](docs/10-DEVELOP/playwright.md) - End-to-end testing setup, configuration, and best practices
 - [Build Themes](docs/10-DEVELOP/BUILD_THEMES.md)
 

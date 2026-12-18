@@ -12,6 +12,12 @@ blinker==1.9.0
     # via flask
 boolean-py==5.0
     # via license-expression
+boto3==1.43.2
+    # via fundus-img-xtract
+botocore==1.43.2
+    # via
+    #   boto3
+    #   s3transfer
 cachecontrol==0.14.4
     # via pip-audit
 cachelib==0.13.0
@@ -75,6 +81,10 @@ itsdangerous==2.2.0
     # via flask
 jinja2==3.1.6
     # via flask
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
 kombu==5.6.2
     # via celery
 license-expression==30.4.4
@@ -139,6 +149,7 @@ pyparsing==3.3.2
     # via pip-requirements-parser
 python-dateutil==2.9.0.post0
     # via
+    #   botocore
     #   celery
     #   pandas
 python-dotenv==1.2.2
@@ -158,6 +169,8 @@ requests==2.33.1
     #   pip-audit
 rich==15.0.0
     # via pip-audit
+s3transfer==0.17.0
+    # via boto3
 six==1.17.0
     # via python-dateutil
 sortedcontainers==2.4.0
@@ -178,7 +191,9 @@ tzdata==2026.2
 tzlocal==5.3.1
     # via celery
 urllib3==2.8.0
-    # via requests
+    # via
+    #   botocore
+    #   requests
 vine==5.1.0
     # via
     #   amqp

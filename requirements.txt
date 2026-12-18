@@ -6,10 +6,18 @@ billiard==4.2.4
     # via celery
 blinker==1.9.0
     # via flask
+boto3==1.43.2
+    # via fundus-img-xtract
+botocore==1.43.2
+    # via
+    #   boto3
+    #   s3transfer
 celery==5.6.3
     # via fundus-img-xtract
 cffi==2.0.0 ; platform_python_implementation != 'PyPy'
-    # via cryptography
+    # via
+    #   cryptography
+    #   pynacl
 click==8.3.3
     # via
     #   celery
@@ -26,7 +34,9 @@ click-repl==0.3.0
 colorama==0.4.6 ; sys_platform == 'win32'
     # via click
 cryptography==50.0.0
-    # via fido2
+    # via
+    #   fido2
+    #   fundus-img-xtract
 fido2==2.2.1
     # via fundus-img-xtract
 flask==3.1.3
@@ -37,6 +47,10 @@ itsdangerous==2.2.0
     # via flask
 jinja2==3.1.6
     # via flask
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
 kombu==5.6.2
     # via celery
 markupsafe==3.0.3
@@ -56,14 +70,20 @@ psycopg2-binary==2.9.12
     # via fundus-img-xtract
 pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
     # via cffi
+pynacl==1.6.2
+    # via fundus-img-xtract
 python-dateutil==2.9.0.post0
-    # via celery
+    # via
+    #   botocore
+    #   celery
 python-dotenv==1.2.2
     # via fundus-img-xtract
 redis==6.4.0
     # via
     #   fundus-img-xtract
     #   kombu
+s3transfer==0.17.0
+    # via boto3
 six==1.17.0
     # via python-dateutil
 sqlalchemy==2.0.49
@@ -76,6 +96,8 @@ tzdata==2026.2
     #   tzlocal
 tzlocal==5.3.1
     # via celery
+urllib3==2.8.0
+    # via botocore
 vine==5.1.0
     # via
     #   amqp

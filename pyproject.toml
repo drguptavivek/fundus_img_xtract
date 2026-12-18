@@ -16,6 +16,9 @@ dependencies = [
     "python-dotenv==1.2.2",
     "marshmallow>=4.3.0",
     "fido2>=2.2.1",
+    "boto3==1.43.2",
+    "cryptography==50.0.0",
+    "pynacl==1.6.2",
 ]
 
 # Optional dependency groups for different container types
@@ -90,14 +93,11 @@ web = [
     "piper-tts==1.7.0",
     "onnxruntime==1.29.0",
     "apscheduler>=3.11.1",
-    "cryptography==50.0.0",
     "fernet>=1.0.1",
     "scikit-learn==1.9.0",
     "scipy==1.18.1",
     "flask-caching>=2.4.0",
     "faker>=40.15.0",
-    "pynacl==1.6.2",
-    "boto3==1.43.2",
     "pip-api==0.0.34",
     "pip-audit==2.10.1",
     "pip==26.2.1",
@@ -129,7 +129,6 @@ beat = [
     "flask-caching>=2.4.0",
     "pip-audit==2.10.1",
     # pandas, openpyxl, pillow, numpy removed - only needed by export tasks (which beat doesn't import)
-    # pynacl and cryptography removed - lazy-imported in tasks
 ]
 
 # General Celery worker container (thumbnails, exports, S3 sync)
@@ -140,8 +139,6 @@ general = [
     "pandas==3.0.2",
     "openpyxl==3.1.5",
     "duckdb==1.5.5",
-    "cryptography==50.0.0",
-    "pynacl==1.6.2",
     "flask-caching>=2.4.0",
     "flask-login==0.6.3",
     "pytz==2026.1.post1",

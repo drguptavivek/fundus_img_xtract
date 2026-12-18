@@ -8,6 +8,12 @@ blinker==1.9.0
     # via flask
 boolean-py==5.0
     # via license-expression
+boto3==1.43.2
+    # via fundus-img-xtract
+botocore==1.43.2
+    # via
+    #   boto3
+    #   s3transfer
 cachecontrol==0.14.4
     # via pip-audit
 cachelib==0.13.0
@@ -17,7 +23,9 @@ celery==5.6.3
 certifi==2026.11.20
     # via requests
 cffi==2.0.0 ; platform_python_implementation != 'PyPy'
-    # via cryptography
+    # via
+    #   cryptography
+    #   pynacl
 charset-normalizer==3.4.7
     # via requests
 click==8.3.3
@@ -38,7 +46,9 @@ colorama==0.4.6 ; sys_platform == 'win32'
 contourpy==1.3.3
     # via matplotlib
 cryptography==50.0.0
-    # via fido2
+    # via
+    #   fido2
+    #   fundus-img-xtract
 cycler==0.12.1
     # via matplotlib
 cyclonedx-python-lib==11.7.0
@@ -68,6 +78,10 @@ itsdangerous==2.2.0
     # via flask
 jinja2==3.1.6
     # via flask
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
 kiwisolver==1.5.0
     # via matplotlib
 kombu==5.6.2
@@ -135,6 +149,8 @@ pygments==2.20.0
     # via rich
 pymupdf==1.27.2.3
     # via fundus-img-xtract
+pynacl==1.6.2
+    # via fundus-img-xtract
 pyparsing==3.3.2
     # via
     #   matplotlib
@@ -143,6 +159,7 @@ pytesseract==0.3.13
     # via fundus-img-xtract
 python-dateutil==2.9.0.post0
     # via
+    #   botocore
     #   celery
     #   matplotlib
 python-dotenv==1.2.2
@@ -157,6 +174,8 @@ requests==2.33.1
     #   pip-audit
 rich==15.0.0
     # via pip-audit
+s3transfer==0.17.0
+    # via boto3
 six==1.17.0
     # via python-dateutil
 sortedcontainers==2.4.0
@@ -176,7 +195,9 @@ tzdata==2026.2
 tzlocal==5.3.1
     # via celery
 urllib3==2.8.0
-    # via requests
+    # via
+    #   botocore
+    #   requests
 vine==5.1.0
     # via
     #   amqp

@@ -158,6 +158,13 @@ def make_celery_app() -> Celery:
             "schedule": crontab(minute="*/15", hour="*"),
         }
 
+        # Hourly safety-net backfill: queues up to 2,000 still-unsynced local files per run.
+        beat_schedule["s3-backfill-unsynced-hourly"] = {
+            "task": "celery_tasks.tasks.s3_tasks.backfill_object_storage_task",
+            "schedule": crontab(minute=7, hour="*"),
+            "kwargs": {"max_items": 2000},
+        }
+
         # Package update scan - daily at 3 AM UTC
         beat_schedule["package-update-scan-daily"] = {
             "task": "celery_tasks.tasks.package_update_tasks.run_package_update_scan_task",

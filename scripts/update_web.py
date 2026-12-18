@@ -344,17 +344,30 @@ sys.exit({queue["name"] for queue in queues} != set(expected_queues.split(","))
     ).returncode == 0
 
 
-def roll_celery(root: Path, state: Path, compose: list[str], revision: str, *, check_only: bool) -> None:
+def replace_celery(compose: list[str], queues: dict[str, set[str]], *, include_beat: bool = True) -> None:
+    services = [*queues, "celery-beat"] if include_beat else list(queues)
+    subprocess.run([*compose, "stop", "--timeout", "3900", *services], check=True)
+    subprocess.run([*compose, "up", "-d", "--no-deps", "--no-build", "--force-recreate", *services], check=True)
+    for service, expected_queues in queues.items():
+        wait_for(f"{service} queues and task registration", lambda: worker_ready(compose, service, expected_queues))
+    if include_beat:
+        wait_for("Celery Beat startup", lambda: "beat: Starting" in run(*compose, "logs", "--tail", "30", "celery-beat"))
+
+
+def roll_celery(
+    root: Path, state: Path, compose: list[str], revision: str, *, check_only: bool, include_beat: bool = True,
+) -> None:
     config = json.loads(run(*compose, "config", "--format", "json"))
     project = config["name"]
     release = stage_release(root, state, revision)
     relative_release = "./" + release.relative_to(root).as_posix()
     env_files = tuple(name for name in ENV_FILES if (root / name).is_file())
-    volumes = {profile: release_volume(release, project, profile) for profile in dict.fromkeys(CELERY_PROFILES.values())}
+    profiles = CELERY_PROFILES if include_beat else {service: CELERY_PROFILES[service] for service in CELERY_TASKS}
+    volumes = {profile: release_volume(release, project, profile) for profile in dict.fromkeys(profiles.values())}
     override = root / "docker-compose.override.yml"
     original = override.read_text()
     lines = original.splitlines()
-    for service in CELERY_PROFILES:
+    for service in profiles:
         pin_source(lines, service, relative_release, env_files)
     for profile, volume in volumes.items():
         pin_source(lines, f"{profile}-venv-builder", relative_release, (), builder=True)
@@ -364,7 +377,7 @@ def roll_celery(root: Path, state: Path, compose: list[str], revision: str, *, c
     proposed = [*compose, "-f", "docker-compose.yml", "-f", str(proposed_path)]
     candidate = json.loads(run(*proposed, "config", "--format", "json"))
     services = candidate["services"]
-    for service, profile in CELERY_PROFILES.items():
+    for service, profile in profiles.items():
         mounts = {mount["target"]: mount for mount in services[service]["volumes"]}
         if (Path(mounts["/app"]["source"]) != release or mounts["/app/.venv"]["source"] != f"{profile}_venv"
                 or candidate["volumes"][f"{profile}_venv"]["name"] != volumes[profile]):
@@ -377,20 +390,20 @@ def roll_celery(root: Path, state: Path, compose: list[str], revision: str, *, c
 
     for profile, volume in volumes.items():
         prepare_venv(proposed, release, volume, project, profile)
-    for service in CELERY_PROFILES:
-        if service == "celery-beat":
-            code = "from celery_beat_app import celery_app; from celery_tasks.beat_scheduler import DatabaseScheduleScheduler"
-            args = []
-        else:
-            code = ("import sys; from celery_worker import celery_app; "
-                    "celery_app.loader.import_default_modules(); "
-                    "assert any(name.startswith(sys.argv[1]) for name in celery_app.tasks)")
-            args = [CELERY_TASKS[service]]
-        subprocess.run(
-            [*proposed, "run", "--rm", "--no-deps", "-T", "--entrypoint", "uv", service,
-             "run", "--no-sync", "python", "-c", code, *args], check=True,
-        )
     if check_only:
+        for service in profiles:
+            if service == "celery-beat":
+                code = "from celery_beat_app import celery_app; from celery_tasks.beat_scheduler import DatabaseScheduleScheduler"
+                args = []
+            else:
+                code = ("import sys; from celery_worker import celery_app; "
+                        "celery_app.loader.import_default_modules(); "
+                        "assert any(name.startswith(sys.argv[1]) for name in celery_app.tasks)")
+                args = [CELERY_TASKS[service]]
+            subprocess.run(
+                [*proposed, "run", "--rm", "--no-deps", "-T", "--entrypoint", "uv", service,
+                 "run", "--no-sync", "python", "-c", code, *args], check=True,
+            )
         print("Celery release verified. Running workers and Beat stayed in place.", flush=True)
         return
 
@@ -401,22 +414,16 @@ def roll_celery(root: Path, state: Path, compose: list[str], revision: str, *, c
     shutil.copymode(override, proposed_path)
     os.replace(proposed_path, override)
     print(f"Previous Celery settings: {backup}", flush=True)
-    for service in CELERY_PROFILES:
-        print(f"Replacing {service} on {revision[:12]}.", flush=True)
-        timeout = "3900" if service in queues else "60"
-        subprocess.run([*compose, "stop", "--timeout", timeout, service], check=True)
-        subprocess.run([*compose, "up", "-d", "--no-deps", "--no-build", "--force-recreate", service], check=True)
-        if service in queues:
-            wait_for(f"{service} queues and task registration", lambda: worker_ready(compose, service, queues[service]))
-        else:
-            wait_for("Celery Beat startup", lambda: "beat: Starting" in run(*compose, "logs", "--tail", "30", service))
+    services_description = "Celery workers and Beat" if include_beat else "Celery workers"
+    print(f"Replacing {services_description} on {revision[:12]}.", flush=True)
+    replace_celery(compose, queues, include_beat=include_beat)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compose", default="docker compose")
     parser.add_argument("--ref", default="HEAD")
-    parser.add_argument("--scope", choices=("web", "celery", "all"), default="web")
+    parser.add_argument("--scope", choices=("web", "workers", "celery", "all"), default="web")
     parser.add_argument("--check", action="store_true", help="Verify an isolated candidate without shifting traffic.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -428,9 +435,10 @@ def main() -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             compose = shlex.split(args.compose)
             revision = run("git", "rev-parse", "--verify", "--end-of-options", f"{args.ref}^{{commit}}")
-            if args.scope in ("celery", "all"):
+            if args.scope == "all":
                 roll_web(root, state, compose, revision, check_only=True)
-                roll_celery(root, state, compose, revision, check_only=args.check)
+            if args.scope in ("workers", "celery", "all"):
+                roll_celery(root, state, compose, revision, check_only=args.check, include_beat=args.scope != "workers")
             if args.scope == "web" or (args.scope == "all" and not args.check):
                 roll_web(root, state, compose, revision, check_only=args.check)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:

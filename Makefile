@@ -63,6 +63,10 @@ update-web: ## Roll web through HAProxy. Set RELEASE_REF or UPDATE_ARGS=--check 
 update-celery: ## Cut over the general, OCR, and S3 workers and Beat to RELEASE_REF.
 	$(UPDATE_RELEASE) --scope celery $(UPDATE_ARGS)
 
+.PHONY: update-workers
+update-workers: ## Cut over the general, OCR, and S3 workers to RELEASE_REF.
+	$(UPDATE_RELEASE) --scope workers $(UPDATE_ARGS)
+
 .PHONY: update-all
 update-all: ## Verify RELEASE_REF, cut over Celery, then roll web through HAProxy.
 	$(UPDATE_RELEASE) --scope all $(UPDATE_ARGS)

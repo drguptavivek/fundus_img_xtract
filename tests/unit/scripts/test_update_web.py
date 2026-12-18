@@ -67,7 +67,9 @@ def test_pin_celery_override_adds_new_worker_and_keeps_existing_settings():
     ("args", "expected"),
     [
         (["--scope", "web"], [("web", False)]),
-        (["--scope", "celery"], [("web", True), ("celery", False)]),
+        (["--scope", "celery"], [("celery", False)]),
+        (["--scope", "celery", "--check"], [("celery", True)]),
+        (["--scope", "workers"], [("workers", False)]),
         (["--scope", "all"], [("web", True), ("celery", False), ("web", False)]),
         (["--scope", "all", "--check"], [("web", True), ("celery", True)]),
     ],
@@ -87,10 +89,35 @@ def test_cutover_scope(args, expected, tmp_path, monkeypatch):
         calls.append((scope, check_only))
 
     monkeypatch.setattr(update_web, "roll_web", lambda *args, check_only: capture("web", args[-1], check_only))
-    monkeypatch.setattr(update_web, "roll_celery", lambda *args, check_only: capture("celery", args[-1], check_only))
+    def capture_celery(*args, check_only, include_beat):
+        capture("celery" if include_beat else "workers", args[-1], check_only)
+
+    monkeypatch.setattr(update_web, "roll_celery", capture_celery)
     assert update_web.main() == 0
     assert calls == expected
     assert Path("backups/web-deploy/update.lock").exists()
+
+
+@pytest.mark.parametrize("include_beat", [True, False])
+def test_celery_stops_and_recreates_selected_services_together(monkeypatch, include_beat):
+    commands = []
+    checks = []
+    compose = ["docker", "compose"]
+    queues = {"celery-s3-worker": {"s3_sync"}, "celery-general-worker": {"default"}, "celery-ocr-worker": {"zip_ocr"}}
+    services = [*queues, "celery-beat"] if include_beat else list(queues)
+    monkeypatch.setattr(update_web.subprocess, "run", lambda args, *, check: commands.append(args))
+    monkeypatch.setattr(update_web, "wait_for", lambda description, probe: checks.append(description))
+
+    update_web.replace_celery(compose, queues, include_beat=include_beat)
+
+    assert commands == [
+        [*compose, "stop", "--timeout", "3900", *services],
+        [*compose, "up", "-d", "--no-deps", "--no-build", "--force-recreate", *services],
+    ]
+    expected_checks = [f"{service} queues and task registration" for service in queues]
+    if include_beat:
+        expected_checks.append("Celery Beat startup")
+    assert checks == expected_checks
 
 
 @pytest.mark.parametrize("replacement_fails", [False, True])

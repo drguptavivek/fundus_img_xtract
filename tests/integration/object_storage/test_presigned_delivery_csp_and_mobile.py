@@ -228,6 +228,16 @@ def test_web_presigned_307_source_local_inv2_inv3_and_dynamic_csp(app, db_sessio
         assert "frame-src 'self' https://storage.googleapis.com" in csp
         assert "https://storage.googleapis.com" in csp.split("connect-src")[1].split(";")[0]
 
+        # 7b. Flutter Mobile PWA (/mobile/) also receives dynamic CSP with storage origin in connect-src
+        from pathlib import Path
+
+        mobile_index = Path(app.root_path) / "static" / "mobile-pwa" / "index.html"
+        if mobile_index.is_file():
+            r_mobile_pwa = client.get("/mobile/")
+            assert r_mobile_pwa.status_code == 200
+            mob_csp = r_mobile_pwa.headers.get("Content-Security-Policy", "")
+            assert "https://storage.googleapis.com" in mob_csp.split("connect-src")[1].split(";")[0]
+
         # 8. Mobile opt-in header gating (default raw bytes vs X-Media-Delivery: redirect/url)
         with app.test_request_context("/api/mobile/v1/field/encounters/x/report"):
             assert should_force_local_delivery(mobile_opt_in=True) is True
@@ -249,6 +259,23 @@ def test_web_presigned_307_source_local_inv2_inv3_and_dynamic_csp(app, db_sessio
             assert mob_url_resp is not None and mob_url_resp.status_code == 200
             assert mob_url_resp.headers["X-Media-Delivery"] == "url"
             assert "archived-gcs-bkt" in mob_url_resp.get_json()["url"]
+        with app.test_request_context(
+            f"/api/mobile/v1/field/encounters/{enc.uuid}/images/{esi.uuid}",
+            headers={"X-Media-Delivery": "url"},
+        ):
+            force_local = should_force_local_delivery(mobile_opt_in=True)
+            assert force_local is False
+            esi_url_resp = try_presigned_redirect(
+                db_session, esi, variant="original", force_local=force_local
+            )
+            assert esi_url_resp is not None and esi_url_resp.status_code == 200
+            assert esi_url_resp.headers["X-Media-Delivery"] == "url"
+            assert "edited_orig.g2.jpg" in esi_url_resp.get_json()["url"]
+        with app.test_request_context(
+            f"/api/mobile/v1/field/encounters/{enc.uuid}/images/{esi.uuid}?source=local",
+            headers={"X-Media-Delivery": "url"},
+        ):
+            assert should_force_local_delivery(mobile_opt_in=True) is True
     finally:
         import shutil
 

@@ -25,7 +25,7 @@ These endpoints are consumed by mobile clients. They are JSON-only and use beare
 - Refresh-token lifetime varies by device kind (shared 24h, personal field device 7 days, otherwise 30 days). Clients must schedule refreshes from `refresh_expires_in`, not a hardcoded window.
 - CSRF is not used on this surface. The code does not expect `csrf_token` form fields or `X-CSRFToken` headers.
 - Mobile auth errors are JSON. The unauthenticated token decorator returns `{"message": ...}`; the login/logout endpoints return `{"error": ...}`.
-- Media/report endpoints (`/field/encounters/<uuid>/images/<uuid>`, `/field/encounters/<uuid>/report`, `/uploads/<token>/images/<uuid>/thumbnail`) return raw bytes by default for backward compatibility; clients that support following cross-origin `307 Temporary Redirect` without forwarding `Authorization` headers may send `X-Media-Delivery: redirect` to receive short-lived presigned cloud object URLs.
+- Media/report endpoints (`/field/encounters/<uuid>/images/<uuid>`, `/field/encounters/<uuid>/report`, `/uploads/<token>/images/<uuid>/thumbnail`) return raw bytes by default for backward compatibility. Clients may opt into direct cloud object delivery with `X-Media-Delivery: redirect` (HTTP `307` without forwarding `Authorization`) or `X-Media-Delivery: url` (HTTP `200` `{"url": "<presigned_url>"}` for Flutter native and `/mobile/` Web PWA, which fetch the presigned URL directly without `Authorization` and automatically fall back to `?source=local` if cloud fetch or bucket CORS fails).
 
 ## Hosted PWA
 

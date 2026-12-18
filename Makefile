@@ -1,10 +1,12 @@
 COMPOSE ?= docker compose
 TAIL ?= 200
-SERVICES ?= web celery-ocr-worker celery-general-worker celery-beat
-CELERY_SERVICES ?= celery-ocr-worker celery-general-worker celery-beat
+CELERY_SERVICES ?= celery-ocr-worker celery-general-worker celery-s3-worker celery-beat
+SERVICES ?= web $(CELERY_SERVICES)
 BUILDERS ?= web-venv-builder ocr-venv-builder general-venv-builder beat-venv-builder
 WEB_REF ?= HEAD
 WEB_UPDATE_ARGS ?=
+RELEASE_REF ?= $(WEB_REF)
+UPDATE_ARGS ?=
 PYTEST_ARGS ?= tests/
 FLASK_ARGS ?= --help
 SCRIPT ?=
@@ -13,6 +15,7 @@ CACHE_PATTERN ?= fim:cache:*
 MOBILE_PWA_DIR ?= static/mobile-pwa
 
 WEB_UV = $(COMPOSE) exec -u $$(id -u):$$(id -g) -e UV_CACHE_DIR=/tmp/.uv-cache web uv run
+UPDATE_RELEASE = UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/.uv-cache}" uv run --no-project python scripts/update_web.py --compose "$(COMPOSE)" --ref "$(RELEASE_REF)"
 
 .DEFAULT_GOAL := help
 
@@ -53,8 +56,16 @@ restart-web: ## Restart only the web container (runs alembic upgrade head on the
 	$(COMPOSE) restart web
 
 .PHONY: update-web
-update-web: ## Roll web through HAProxy. Set WEB_REF or WEB_UPDATE_ARGS=--check to stage only.
-	UV_CACHE_DIR="$${UV_CACHE_DIR:-/tmp/.uv-cache}" uv run --no-project python scripts/update_web.py --compose "$(COMPOSE)" --ref "$(WEB_REF)" $(WEB_UPDATE_ARGS)
+update-web: ## Roll web through HAProxy. Set RELEASE_REF or UPDATE_ARGS=--check to stage only.
+	$(UPDATE_RELEASE) --scope web $(UPDATE_ARGS) $(WEB_UPDATE_ARGS)
+
+.PHONY: update-celery
+update-celery: ## Cut over the general, OCR, and S3 workers and Beat to RELEASE_REF.
+	$(UPDATE_RELEASE) --scope celery $(UPDATE_ARGS)
+
+.PHONY: update-all
+update-all: ## Verify RELEASE_REF, cut over Celery, then roll web through HAProxy.
+	$(UPDATE_RELEASE) --scope all $(UPDATE_ARGS)
 
 .PHONY: restart-celery
 restart-celery: ## Restart Celery worker and beat services.

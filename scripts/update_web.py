@@ -1,4 +1,4 @@
-"""Stage and roll a committed web release through the local HAProxy service."""
+"""Stage a committed release and cut over web through HAProxy and/or Celery."""
 
 from __future__ import annotations
 
@@ -23,6 +23,17 @@ STANDBY = "fundus-web-next"
 PREFLIGHT = "fundus-web-preflight"
 PORT = 5002
 ENV_FILES = ("deploy.config.env", "deploy.secrets.env", "develop.config.env")
+CELERY_PROFILES = {
+    "celery-s3-worker": "general",
+    "celery-general-worker": "general",
+    "celery-ocr-worker": "ocr",
+    "celery-beat": "beat",
+}
+CELERY_TASKS = {
+    "celery-s3-worker": "celery_tasks.tasks.s3_tasks.sync_media_object_task",
+    "celery-general-worker": "celery_tasks.tasks.maintenance_tasks.",
+    "celery-ocr-worker": "celery_tasks.tasks.zip_tasks.",
+}
 
 
 def run(*command: str) -> str:
@@ -44,35 +55,58 @@ def section(lines: list[str], header: str, spaces: int) -> tuple[int, int]:
 
 
 def render_override(original: str, release: str, volume: str, env_files: tuple[str, ...]) -> str:
-    """Update only the local web source, its env-file mounts, and its venv name."""
+    """Pin web and its venv builder to the selected release."""
     lines = original.splitlines()
-    start, end = section(lines, "web", 2)
-    web = lines[start:end]
+    pin_source(lines, "web", release, env_files)
+    pin_source(lines, "web-venv-builder", release, (), builder=True)
+    pin_venv(lines, "web_venv", volume)
+    return "\n".join(lines) + "\n"
+
+
+def pin_source(lines: list[str], name: str, release: str, env_files: tuple[str, ...], *, builder=False) -> None:
+    if f"  {name}:" not in lines:
+        _, end = section(lines, "services", 0)
+        lines[end:end] = [f"  {name}:", "    volumes:"]
+    start, end = section(lines, name, 2)
+    service = lines[start:end]
+    if "    volumes:" not in service:
+        service.append("    volumes:")
+    volume_start, volume_end = section(service, "volumes", 4)
     root_mount = re.compile(r"^\s*-\s+.*:/app(?:[:][a-z,]+)?\"?$")
-    matches = [index for index, line in enumerate(web) if root_mount.fullmatch(line)]
-    if len(matches) != 1:
-        raise ValueError("Expected one /app bind mount in the local web override.")
-    mount_index = matches[0]
-    indent = web[mount_index][: len(web[mount_index]) - len(web[mount_index].lstrip())]
-    web[mount_index] = f"{indent}- {json.dumps(f'{release}:/app')}"
+    mounts = service[volume_start + 1:volume_end]
+    matches = [index for index, line in enumerate(mounts) if root_mount.fullmatch(line)]
+    if len(matches) > 1:
+        raise ValueError(f"Expected at most one /app bind mount for {name}.")
+    mount = f"{release}:/app" + (":ro" if builder else "")
+    index = matches[0] if matches else 0
+    mounts[index:index + len(matches)] = [f"      - {json.dumps(mount)}"]
     for env_file in env_files:
         mount = f"./{env_file}:/app/{env_file}:ro"
-        if not any(mount in line for line in web):
-            if any(f":/app/{env_file}" in line for line in web):
-                raise ValueError(f"The web override already mounts {env_file} differently.")
-            web.insert(mount_index + 1, f"{indent}- {json.dumps(mount)}")
-    lines[start:end] = web
+        if not any(mount in line for line in mounts):
+            if any(f":/app/{env_file}" in line for line in mounts):
+                raise ValueError(f"The {name} override already mounts {env_file} differently.")
+            mounts.append(f"      - {json.dumps(mount)}")
+    service[volume_start + 1:volume_end] = mounts
+    if name in CELERY_PROFILES:
+        if "    environment:" not in service:
+            service.append("    environment:")
+        env_start, env_end = section(service, "environment", 4)
+        env_lines = service[env_start + 1:env_end]
+        env_lines = [line for line in env_lines if not line.strip().startswith("UV_NO_SYNC:")]
+        service[env_start + 1:env_end] = ['      UV_NO_SYNC: "true"', *env_lines]
+    lines[start:end] = service
 
-    start, end = section(lines, "volumes", 0)
-    volumes = lines[start:end]
-    start, end = section(volumes, "web_venv", 2)
-    block = volumes[start:end]
-    if any(line.strip() and not line.lstrip().startswith(("#", "name:")) for line in block[1:]):
-        raise ValueError("The local web_venv override has settings beyond its volume name.")
-    volumes[start:end] = ["  web_venv:", f"    name: {volume}"]
+
+def pin_venv(lines: list[str], key: str, volume: str) -> None:
     top, bottom = section(lines, "volumes", 0)
+    volumes = lines[top:bottom]
+    if f"  {key}:" not in volumes:
+        volumes.append(f"  {key}:")
+    start, end = section(volumes, key, 2)
+    if any(line.strip() and not line.lstrip().startswith(("#", "name:")) for line in volumes[start + 1:end]):
+        raise ValueError(f"The local {key} override has settings beyond its volume name.")
+    volumes[start:end] = [f"  {key}:", f"    name: {volume}"]
     lines[top:bottom] = volumes
-    return "\n".join(lines) + "\n"
 
 
 def wait_for(description, check, *, timeout: int = 90) -> None:
@@ -143,15 +177,21 @@ def stage_release(root: Path, state: Path, revision: str) -> Path:
         finally:
             if temporary.exists():
                 shutil.rmtree(temporary)
+    (release / ".venv").mkdir(exist_ok=True)
     return release
 
 
-def prepare_venv(compose: list[str], release: Path, volume: str, project: str) -> None:
+def release_volume(release: Path, project: str, profile: str) -> str:
+    checksum = hashlib.sha256((release / f"requirements-{profile}.txt").read_bytes()).hexdigest()
+    return f"{project}_{profile}_venv_{checksum[:16]}"
+
+
+def prepare_venv(compose: list[str], release: Path, volume: str, project: str, profile: str = "web") -> None:
     run("docker", "volume", "create", "--label", f"com.docker.compose.project={project}",
-        "--label", "com.docker.compose.volume=web_venv", volume)
+        "--label", f"com.docker.compose.volume={profile}_venv", volume)
     subprocess.run(
         [*compose, "run", "--rm", "--no-deps", "-T", "-v", f"{release}:/app:ro",
-         "-v", f"{volume}:/app/.venv", "web-venv-builder"],
+         "-v", f"{volume}:/app/.venv", f"{profile}-venv-builder"],
         check=True,
     )
 
@@ -191,8 +231,7 @@ def roll_web(root: Path, state: Path, compose: list[str], ref: str, *, check_onl
 
     revision = run("git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
     release = stage_release(root, state, revision)
-    requirements_hash = hashlib.sha256((release / "requirements-web.txt").read_bytes()).hexdigest()
-    volume = f"{config['name']}_web_venv_{requirements_hash[:16]}"
+    volume = release_volume(release, config["name"], "web")
     env_files = tuple(name for name in ENV_FILES if (root / name).is_file())
     override = root / "docker-compose.override.yml"
     original = override.read_text()
@@ -274,10 +313,110 @@ def roll_web(root: Path, state: Path, compose: list[str], ref: str, *, check_onl
             stop_candidate(candidate)
 
 
+def worker_queues(command: list[str]) -> set[str]:
+    for index, arg in enumerate(command):
+        if arg in ("-Q", "--queues") and index + 1 < len(command):
+            return set(command[index + 1].split(","))
+        if arg.startswith("--queues="):
+            return set(arg.partition("=")[2].split(","))
+    raise ValueError("Expected explicit Celery worker queues in the Compose command.")
+
+
+def worker_ready(compose: list[str], service: str, queues: set[str]) -> bool:
+    code = """
+import socket
+import sys
+from celery_worker import celery_app
+
+prefix, expected_queues, task = sys.argv[1:]
+node = f"{prefix}@{socket.gethostname()}"
+inspect = celery_app.control.inspect(destination=[node], timeout=2)
+queues = (inspect.active_queues() or {}).get(node, ())
+registered = (inspect.registered() or {}).get(node, ())
+sys.exit({queue["name"] for queue in queues} != set(expected_queues.split(","))
+         or not any(name.startswith(task) for name in registered))
+"""
+    prefix = "s3" if service == "celery-s3-worker" else "celery"
+    return subprocess.run(
+        [*compose, "exec", "-T", service, "uv", "run", "--no-sync", "python", "-c", code,
+         prefix, ",".join(sorted(queues)), CELERY_TASKS[service]],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+def roll_celery(root: Path, state: Path, compose: list[str], revision: str, *, check_only: bool) -> None:
+    config = json.loads(run(*compose, "config", "--format", "json"))
+    project = config["name"]
+    release = stage_release(root, state, revision)
+    relative_release = "./" + release.relative_to(root).as_posix()
+    env_files = tuple(name for name in ENV_FILES if (root / name).is_file())
+    volumes = {profile: release_volume(release, project, profile) for profile in dict.fromkeys(CELERY_PROFILES.values())}
+    override = root / "docker-compose.override.yml"
+    original = override.read_text()
+    lines = original.splitlines()
+    for service in CELERY_PROFILES:
+        pin_source(lines, service, relative_release, env_files)
+    for profile, volume in volumes.items():
+        pin_source(lines, f"{profile}-venv-builder", relative_release, (), builder=True)
+        pin_venv(lines, f"{profile}_venv", volume)
+    proposed_path = state / "celery-proposed-override.yml"
+    proposed_path.write_text("\n".join(lines) + "\n")
+    proposed = [*compose, "-f", "docker-compose.yml", "-f", str(proposed_path)]
+    candidate = json.loads(run(*proposed, "config", "--format", "json"))
+    services = candidate["services"]
+    for service, profile in CELERY_PROFILES.items():
+        mounts = {mount["target"]: mount for mount in services[service]["volumes"]}
+        if (Path(mounts["/app"]["source"]) != release or mounts["/app/.venv"]["source"] != f"{profile}_venv"
+                or candidate["volumes"][f"{profile}_venv"]["name"] != volumes[profile]):
+            raise RuntimeError(f"The proposed Compose configuration does not isolate {service}.")
+    queues = {service: worker_queues(services[service]["command"]) for service in CELERY_TASKS}
+    if queues["celery-s3-worker"] != {"s3_sync"} or any(
+        "s3_sync" in queue for service, queue in queues.items() if service != "celery-s3-worker"
+    ):
+        raise RuntimeError("The s3_sync queue must be assigned exclusively to the dedicated S3 worker.")
+
+    for profile, volume in volumes.items():
+        prepare_venv(proposed, release, volume, project, profile)
+    for service in CELERY_PROFILES:
+        if service == "celery-beat":
+            code = "from celery_beat_app import celery_app; from celery_tasks.beat_scheduler import DatabaseScheduleScheduler"
+            args = []
+        else:
+            code = ("import sys; from celery_worker import celery_app; "
+                    "celery_app.loader.import_default_modules(); "
+                    "assert any(name.startswith(sys.argv[1]) for name in celery_app.tasks)")
+            args = [CELERY_TASKS[service]]
+        subprocess.run(
+            [*proposed, "run", "--rm", "--no-deps", "-T", "--entrypoint", "uv", service,
+             "run", "--no-sync", "python", "-c", code, *args], check=True,
+        )
+    if check_only:
+        print("Celery release verified. Running workers and Beat stayed in place.", flush=True)
+        return
+
+    if override.read_text() != original:
+        raise RuntimeError("The local Compose override changed during Celery staging.")
+    backup = state / f"override.before-celery-{time.time_ns()}.yml"
+    shutil.copy2(override, backup)
+    shutil.copymode(override, proposed_path)
+    os.replace(proposed_path, override)
+    print(f"Previous Celery settings: {backup}", flush=True)
+    for service in CELERY_PROFILES:
+        print(f"Replacing {service} on {revision[:12]}.", flush=True)
+        timeout = "3900" if service in queues else "60"
+        subprocess.run([*compose, "stop", "--timeout", timeout, service], check=True)
+        subprocess.run([*compose, "up", "-d", "--no-deps", "--no-build", "--force-recreate", service], check=True)
+        if service in queues:
+            wait_for(f"{service} queues and task registration", lambda: worker_ready(compose, service, queues[service]))
+        else:
+            wait_for("Celery Beat startup", lambda: "beat: Starting" in run(*compose, "logs", "--tail", "30", service))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compose", default="docker compose")
     parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--scope", choices=("web", "celery", "all"), default="web")
     parser.add_argument("--check", action="store_true", help="Verify an isolated candidate without shifting traffic.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -287,9 +426,15 @@ def main() -> int:
     try:
         with (state / "update.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            roll_web(root, state, shlex.split(args.compose), args.ref, check_only=args.check)
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"Web update failed: {error}", file=sys.stderr)
+            compose = shlex.split(args.compose)
+            revision = run("git", "rev-parse", "--verify", "--end-of-options", f"{args.ref}^{{commit}}")
+            if args.scope in ("celery", "all"):
+                roll_web(root, state, compose, revision, check_only=True)
+                roll_celery(root, state, compose, revision, check_only=args.check)
+            if args.scope == "web" or (args.scope == "all" and not args.check):
+                roll_web(root, state, compose, revision, check_only=args.check)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        print(f"Release update failed: {error}", file=sys.stderr)
         return 1
     return 0
 

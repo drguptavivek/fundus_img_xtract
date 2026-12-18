@@ -37,6 +37,62 @@ def test_override_keeps_shared_mounts_and_worker_configuration():
     assert "    name: next_web" in again
 
 
+def test_reused_release_gets_venv_mount_point(tmp_path):
+    state = tmp_path / "state"
+    release = state / "releases" / "release-id"
+    release.mkdir(parents=True)
+
+    assert update_web.stage_release(tmp_path, state, release.name) == release
+    assert (release / ".venv").is_dir()
+    assert update_web.stage_release(tmp_path, state, release.name) == release
+
+
+def test_pin_celery_override_adds_new_worker_and_keeps_existing_settings():
+    lines = OVERRIDE.splitlines()
+    update_web.pin_source(lines, "celery-s3-worker", "./r1", ("deploy.secrets.env",))
+    update_web.pin_source(lines, "celery-beat", "./r1", ("deploy.secrets.env",))
+    update_web.pin_venv(lines, "general_venv", "new_general")
+    update_web.pin_source(lines, "celery-s3-worker", "./r2", ("deploy.secrets.env",))
+    rendered = "\n".join(lines)
+
+    assert rendered.count("  celery-s3-worker:") == 1
+    assert rendered.count("deploy.secrets.env:ro") == 2
+    assert rendered.count('UV_NO_SYNC: "true"') == 2
+    assert '      - "./r2:/app"' in rendered
+    assert "    name: original_web" in rendered
+    assert "    name: new_general" in rendered
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--scope", "web"], [("web", False)]),
+        (["--scope", "celery"], [("web", True), ("celery", False)]),
+        (["--scope", "all"], [("web", True), ("celery", False), ("web", False)]),
+        (["--scope", "all", "--check"], [("web", True), ("celery", True)]),
+    ],
+)
+def test_cutover_scope(args, expected, tmp_path, monkeypatch):
+    from pathlib import Path
+    import sys
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(update_web, "__file__", str(tmp_path / "scripts" / "update_web.py"))
+    monkeypatch.setattr(sys, "argv", ["update_web.py", *args])
+    monkeypatch.setattr(update_web, "run", lambda *_: "release-id")
+    calls = []
+
+    def capture(scope, revision, check_only):
+        assert revision == "release-id"
+        calls.append((scope, check_only))
+
+    monkeypatch.setattr(update_web, "roll_web", lambda *args, check_only: capture("web", args[-1], check_only))
+    monkeypatch.setattr(update_web, "roll_celery", lambda *args, check_only: capture("celery", args[-1], check_only))
+    assert update_web.main() == 0
+    assert calls == expected
+    assert Path("backups/web-deploy/update.lock").exists()
+
+
 @pytest.mark.parametrize("replacement_fails", [False, True])
 def test_rolling_update_drains_and_keeps_candidate_if_replacement_fails(tmp_path, monkeypatch, replacement_fails):
     override = tmp_path / "docker-compose.override.yml"

@@ -9,6 +9,8 @@ Pages: `/verify_encounter_set/exclusions` (list + restore) and
 `/verify_encounter_set/exclusions/new/<encounter_uuid>` (confirm with reason). The encounter viewer shows an
 **Exclude encounter set** action to users allowed to use it.
 
+In **Verify → Excluded Encounter Sets**, the EncounterSet number opens the archived viewer for an excluded set and the live viewer for a pending request or a restored set.
+
 ## What exclusion does
 
 1. Finds every row that depends on the encounter by walking PostgreSQL foreign keys from
@@ -77,6 +79,31 @@ Lists exclusions in the caller's scope, newest first (`limit` max 500).
 ### `GET /api/encounter-set-exclusions/<exclusion_uuid>`
 
 One exclusion.
+
+### `GET /api/encounter-set-exclusions/<exclusion_uuid>/viewer`
+
+Requires a logged-in session and the exclusion reviewer scope described above, evaluated against the archived project and lab unit. This GET does not require a CSRF token. Unknown and out-of-scope exclusions both return `404` with `{"success": false, "error": "not_found", "message": "Exclusion not found."}`.
+
+The default `200` JSON response uses the [Encounter Viewer DTO](../encounter-viewer/README.md). `resource_id` is the original EncounterSet ID as a string. `metadata` includes the archived status, exclusion reason, and visible image count. `images` contains non-PII images with `media_url` and `thumbnail_url`. `can_view_clinical_results` is `false`. A restored exclusion returns an empty archive image list and an action for opening the live EncounterSet.
+
+`HX-Request: true` returns the shared viewer HTML fragment on success. `presentation` accepts `compact` (default) or `fullscreen`. `selected_image_uuid` optionally selects a visible image. Invalid presentation or selection returns `400` with `error: invalid_presentation` or `error: selected_image_not_found`. Successful responses are private and not stored by caches.
+
+```bash
+curl -b cookies.txt 'https://<host>/api/encounter-set-exclusions/<exclusion_uuid>/viewer'
+curl -b cookies.txt -H 'HX-Request: true' \
+  'https://<host>/api/encounter-set-exclusions/<exclusion_uuid>/viewer?presentation=fullscreen'
+```
+
+### `GET /api/encounter-set-exclusions/<exclusion_uuid>/images/<image_uuid>`
+
+Uses the same login and project/lab scope as the viewer. This GET does not require a CSRF token. `variant=final` is the default and prefers the edited image, then falls back to the original. `variant=thumbnail` prefers the stored thumbnail, then falls back to the original.
+
+`200` returns the image bytes with the image content type and `Cache-Control: private, no-store`. Unknown exclusions or images, out-of-scope callers, PII images, invalid variants, restored exclusions, missing files, and unsafe file paths all return `404`. This image route also returns bytes for HTMX requests.
+
+```bash
+curl -b cookies.txt --output thumbnail.jpg \
+  'https://<host>/api/encounter-set-exclusions/<exclusion_uuid>/images/<image_uuid>?variant=thumbnail'
+```
 
 ### `POST /api/encounter-set-exclusions/<exclusion_uuid>/restore`
 

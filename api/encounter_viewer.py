@@ -16,7 +16,7 @@ from encounter_viewer import (
 from . import api_bp
 
 
-def _response(dto):
+def viewer_response(dto):
     presentation = (request.args.get("presentation") or "compact").strip().lower()
     if presentation not in {"compact", "fullscreen"}:
         return jsonify({"error": "invalid_presentation"}), 400
@@ -45,7 +45,7 @@ def encounter_viewer_encounter(encounter_id: int):
             dto = build_encounter_viewer(db, user=current_user, encounter_id=encounter_id)
     except (ViewerNotFound, ViewerAccessDenied):
         abort(404)
-    return _response(dto)
+    return viewer_response(dto)
 
 
 @api_bp.route("/encounter-viewer/images/<string:image_uuid>", methods=["GET"])
@@ -56,4 +56,4 @@ def encounter_viewer_image(image_uuid: str):
             dto = build_image_viewer(db, user=current_user, image_uuid=image_uuid)
     except (ViewerNotFound, ViewerAccessDenied):
         abort(404)
-    return _response(dto)
+    return viewer_response(dto)

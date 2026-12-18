@@ -238,6 +238,24 @@
     var metaEl = document.getElementById('notificationModalMeta');
     var bodyEl = document.getElementById('notificationModalBody');
 
+    // Plain text, except app-relative paths (e.g. /verify_encounter_set/exclusions) become links.
+    function renderMessage(target, text) {
+      target.textContent = '';
+      var pathPattern = /(^|\s)(\/[A-Za-z0-9_\-][A-Za-z0-9_\-\/.?=&%]*[A-Za-z0-9_\-\/])/g;
+      var last = 0;
+      var match;
+      while ((match = pathPattern.exec(text)) !== null) {
+        var start = match.index + match[1].length;
+        target.appendChild(document.createTextNode(text.slice(last, start)));
+        var link = document.createElement('a');
+        link.href = match[2];
+        link.textContent = match[2];
+        target.appendChild(link);
+        last = start + match[2].length;
+      }
+      target.appendChild(document.createTextNode(text.slice(last)));
+    }
+
     function openModalFromRow(row) {
       var payloadRaw = row.getAttribute('data-notification');
       if (!payloadRaw) {
@@ -257,7 +275,7 @@
           metaEl.textContent = parts.join(' • ');
         }
         if (bodyEl) {
-          bodyEl.textContent = payload.message || '';
+          renderMessage(bodyEl, payload.message || '');
         }
         modalInstance.show();
       } catch (err) {

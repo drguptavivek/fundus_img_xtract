@@ -51,3 +51,7 @@ __all__ += [
     "list_requests",
     "request_exclusion_from_workbench",
 ]
+
+from .viewer import build_excluded_viewer, resolve_excluded_image  # noqa: E402
+
+__all__ += ["build_excluded_viewer", "resolve_excluded_image"]

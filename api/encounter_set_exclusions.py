@@ -4,12 +4,13 @@ See docs/API/encounter-set-exclusions/README.md.
 """
 from __future__ import annotations
 
-from flask import current_app, jsonify, request, url_for
+from flask import abort, current_app, jsonify, request, send_file, url_for
 from flask_login import current_user, login_required
 
 from db_transaction_manager import get_db_session, transaction_scope
 from encounter_sets.exclusion import (
     approve_request,
+    build_excluded_viewer,
     clear_notification_caches,
     decline_request,
     list_requests,
@@ -18,11 +19,13 @@ from encounter_sets.exclusion import (
     get_exclusion,
     list_exclusions,
     preview_exclusion,
+    resolve_excluded_image,
     restore_exclusion,
 )
 from utils.log_sanitize import sanitize_log_value
 
 from . import api_bp
+from .encounter_viewer import viewer_response
 
 
 def _error(exc: EncounterExclusionError):
@@ -158,3 +161,42 @@ def encounter_set_exclusion_request_decline(request_uuid: str):
     clear_notification_caches(notified)
     location = url_for("verify_encounter_set.encounter_exclusions_page")
     return _htmx_redirect({"success": True, "request": dto.to_dict(), "redirect_url": location}, 200, location)
+
+
+# --- read-only viewer for an excluded set --------------------------------------
+
+@api_bp.route("/encounter-set-exclusions/<string:exclusion_uuid>/viewer", methods=["GET"])
+@login_required
+def encounter_set_exclusion_viewer(exclusion_uuid: str):
+    """Evidence viewer for an excluded EncounterSet (JSON, or the shared HTMX partial)."""
+    try:
+        with get_db_session() as db:
+            dto = build_excluded_viewer(db, user=current_user, exclusion_uuid=exclusion_uuid)
+    except EncounterExclusionError as exc:
+        return _error(exc)
+    return viewer_response(dto)
+
+
+@api_bp.route("/encounter-set-exclusions/<string:exclusion_uuid>/images/<string:image_uuid>", methods=["GET"])
+@login_required
+def encounter_set_exclusion_image(exclusion_uuid: str, image_uuid: str):
+    """Serve one quarantined non-PII image (variant=final|thumbnail) to an authorized reviewer."""
+    try:
+        with get_db_session() as db:
+            found = resolve_excluded_image(
+                db,
+                user=current_user,
+                exclusion_uuid=exclusion_uuid,
+                image_uuid=image_uuid,
+                variant=(request.args.get("variant") or "final").strip().lower(),
+            )
+    except EncounterExclusionError:
+        abort(404)
+    try:
+        response = send_file(found.path, mimetype=found.media_type, as_attachment=False, download_name=found.filename)
+    except (FileNotFoundError, NotADirectoryError):
+        # Restoration can move the file between authorization and opening it.
+        abort(404)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response

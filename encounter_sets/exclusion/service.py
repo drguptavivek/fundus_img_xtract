@@ -98,10 +98,16 @@ def _scoped(query, db: Session, user, columns):
 
 
 def can_exclude_encounter(db: Session, *, user, encounter: PatientEncounters) -> bool:
-    if not encounter.is_set_based:
-        return False
-    query = _scoped(select(PatientEncounters.id).where(PatientEncounters.id == encounter.id), db, user,
-                    encounter_columns(PatientEncounters))
+    return encounter.is_set_based and can_review_exclusion_encounter(db, user=user, encounter_id=encounter.id)
+
+
+def can_review_exclusion_encounter(db: Session, *, user, encounter_id: int) -> bool:
+    query = _scoped(
+        select(PatientEncounters.id).where(
+            PatientEncounters.id == encounter_id, PatientEncounters.is_set_based.is_(True),
+        ),
+        db, user, encounter_columns(PatientEncounters),
+    )
     return db.execute(query).first() is not None
 
 

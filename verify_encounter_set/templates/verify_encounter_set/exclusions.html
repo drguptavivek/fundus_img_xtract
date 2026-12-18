@@ -24,7 +24,7 @@
         <tbody>
         {% for req in pending_requests %}
           <tr>
-            <td><a href="{{ url_for('analytics.view_encounter', encounter_id=req.encounter_id) }}" target="_blank" rel="noopener">EncounterSet {{ req.encounter_id }}</a></td>
+            <td><a href="{{ url_for('verify_encounter_set.encounter_view_page', encounter_id=req.encounter_id) }}" target="_blank" rel="noopener">EncounterSet {{ req.encounter_id }}</a></td>
             <td>{{ req.role_slot or '—' }}</td>
             <td style="max-width: 28rem;">{{ req.reason }}</td>
             <td class="small">{{ req.requested_by or '—' }}<br>{{ req.requested_at | user_datetime }}</td>
@@ -56,7 +56,13 @@
         <tbody>
         {% for row in exclusions %}
           <tr class="{{ 'table-info' if highlight == row.uuid }}">
-            <td>{{ row.original_encounter_id }}</td>
+            <td>
+              {% if row.status == 'excluded' %}
+              <a href="{{ url_for('verify_encounter_set.excluded_encounter_view_page', exclusion_uuid=row.uuid) }}" target="_blank" rel="noopener">{{ row.original_encounter_id }}</a>
+              {% else %}
+              <a href="{{ url_for('verify_encounter_set.encounter_view_page', encounter_id=row.original_encounter_id) }}" target="_blank" rel="noopener">{{ row.original_encounter_id }}</a>
+              {% endif %}
+            </td>
             <td><span class="badge {{ 'text-bg-danger' if row.status == 'excluded' else 'text-bg-success' }}">{{ row.status }}</span></td>
             <td style="max-width: 28rem;">{{ row.reason }}</td>
             <td class="small">{{ row.excluded_by or '—' }}<br>{{ row.excluded_at | user_datetime }}</td>

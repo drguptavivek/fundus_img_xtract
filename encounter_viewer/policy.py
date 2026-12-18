@@ -38,6 +38,7 @@ PROJECT_ACCESS_ROLE_NAMES = frozenset({
     "project_pi",
     "site_pi",
     "project_admin",
+    "data_manager",
     "collaborator",
     "verifier",
     "field_optometrist",

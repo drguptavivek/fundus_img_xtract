@@ -149,6 +149,51 @@ def is_row_excluded(db: Session, file_type: str, row: Any) -> bool:
     )
 
 
+def _find_in_dated_subdirs(base_dir: Path, filename: str) -> Path | None:
+    """Return ``base_dir/<any dated subfolder>/filename`` if it exists (newest folder first)."""
+    try:
+        with os.scandir(base_dir) as it:
+            subdirs = sorted((e.name for e in it if e.is_dir()), reverse=True)
+    except OSError:
+        return None
+    for name in subdirs:
+        candidate = base_dir / name / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _resolve_report_pdf(
+    db: Session,
+    row: Any,
+    base_dir: Path,
+    *,
+    shared_dirs: tuple[Path, ...] = (),
+) -> Path | None:
+    """Locate a report PDF without relying on ``zip_file_id`` (project-mode encounters have none).
+
+    Order: expected dated folder, folder root, any dated subfolder, then the same lookups in
+    ``shared_dirs``. Returns the expected (non-existent) path when nothing is found so callers
+    keep reporting it as missing.
+    """
+    name = getattr(row, "report_file_name", None)
+    if not name:
+        return None
+    date_str = _encounter_upload_date_str(db, row)
+    expected = (base_dir / date_str / name) if date_str else (base_dir / name)
+    for directory in (base_dir, *shared_dirs):
+        for candidate in (
+            (directory / date_str / name) if date_str else None,
+            directory / name,
+        ):
+            if candidate is not None and candidate.is_file():
+                return candidate
+        found = _find_in_dated_subdirs(directory, name)
+        if found is not None:
+            return found
+    return expected
+
+
 def resolve_local_path(db: Session, file_type: str, row: Any, variant: str = "original") -> Path | None:
     """Resolve the absolute local disk path for a ``(file_type, row, variant)``."""
     if variant not in SUPPORTED_VARIANTS_BY_FILE_TYPE.get(file_type, ()):
@@ -220,42 +265,15 @@ def resolve_local_path(db: Session, file_type: str, row: Any, variant: str = "or
         return (PDF_DIR / date_str / row.filename) if date_str else (PDF_DIR / row.filename)
 
     if file_type == "dr_report":
-        if not row.report_file_name:
-            return None
-        date_str = _encounter_upload_date_str(db, row)
-        candidate = (DR_PDF_DIR / date_str / row.report_file_name) if date_str else (DR_PDF_DIR / row.report_file_name)
-        if candidate.exists() or not date_str:
-            return candidate
-        alt = DR_PDF_DIR / row.report_file_name
-        return alt if alt.exists() else candidate
+        return _resolve_report_pdf(db, row, DR_PDF_DIR)
 
     if file_type == "glaucoma_report":
-        if not row.report_file_name:
-            return None
-        date_str = _encounter_upload_date_str(db, row)
-        candidate = (
-            (GLAUCOMA_PDF_DIR / date_str / row.report_file_name)
-            if date_str
-            else (GLAUCOMA_PDF_DIR / row.report_file_name)
-        )
-        if candidate.exists() or not date_str:
-            return candidate
-        alt = GLAUCOMA_PDF_DIR / row.report_file_name
-        return alt if alt.exists() else candidate
+        return _resolve_report_pdf(db, row, GLAUCOMA_PDF_DIR)
 
     if file_type == "amd_report":
-        if not row.report_file_name:
-            return None
-        date_str = _encounter_upload_date_str(db, row)
-        candidate = (
-            (AMD_PDF_DIR / date_str / row.report_file_name)
-            if date_str
-            else (AMD_PDF_DIR / row.report_file_name)
-        )
-        if candidate.exists() or not date_str:
-            return candidate
-        alt = AMD_PDF_DIR / row.report_file_name
-        return alt if alt.exists() else candidate
+        # AMD rows reuse the combined DR/glaucoma PDF: fall back to those folders so the
+        # row resolves to the same local file (and therefore the same object key).
+        return _resolve_report_pdf(db, row, AMD_PDF_DIR, shared_dirs=(DR_PDF_DIR, GLAUCOMA_PDF_DIR))
 
     return None
 
@@ -831,6 +849,19 @@ def _cleanup_unpublished_object(s3_config: S3Config, object_key: str, *, s3_clie
         )
 
 
+def _report_key_shared_with_live_row(db: Session, object_key: str, s3_config_id: int) -> bool:
+    """True if any report row still references ``object_key`` (AMD shares the DR/glaucoma object)."""
+    for model in (DiabeticRetinopathyReport, GlaucomaReport, AMDReport):
+        hit = db.execute(
+            select(model.id)
+            .where(model.s3_object_key == object_key, model.s3_config_id == s3_config_id)
+            .limit(1)
+        ).scalar_one_or_none()
+        if hit is not None:
+            return True
+    return False
+
+
 def execute_sync_delete(db: Session, sync_id: int, *, s3_client: Any = None) -> dict[str, Any]:
     """Execute one durable ``operation='delete'`` outbox record (single DeleteObject, GCS-safe)."""
     item = db.get(S3SyncStatus, sync_id)
@@ -850,6 +881,13 @@ def execute_sync_delete(db: Session, sync_id: int, *, s3_client: Any = None) -> 
         db.delete(item)
         db.flush()
         return {"status": "skipped", "sync_id": sync_id}
+
+    if _report_key_shared_with_live_row(db, item.object_key, item.s3_config_id):
+        item.status = "success"
+        item.last_error = "skipped: object key still referenced by another report row"
+        item.synced_at = utcnow()
+        db.flush()
+        return {"status": "skipped", "sync_id": sync_id, "reason": "shared_key_in_use"}
 
     item.status = "in_progress"
     item.attempt_count += 1

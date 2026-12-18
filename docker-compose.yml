@@ -247,7 +247,48 @@ services:
       --max-memory-per-child=${CELERY_GENERAL_MAX_MEMORY_PER_CHILD_KB:-300000}
       --prefetch-multiplier=1
       -Ofair
-      -Q wadhwani,thumbnails,exports,maintenance,s3_sync,default
+      -Q wadhwani,thumbnails,exports,maintenance,default
+    restart: on-failure:5
+
+  celery-s3-worker:
+    build:
+      context: .
+      target: general-base
+    image: fundus-img-xtract:celery-general
+    container_name: fundus-img-xtract-celery-s3
+    mem_reservation: 256m
+    mem_limit: 768m
+    depends_on:
+      general-venv-builder:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - deploy.config.env
+      - deploy.secrets.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@db:5432/${POSTGRES_APP_DB}
+      RUN_MIGRATIONS: "false"
+      SKIP_UV_SYNC: "true"
+      PYTHONPATH: /app
+      CELERY_TASKS_PROFILE: "general"
+    volumes:
+      - ./files:/app/files:ro
+      - ./logs:/app/logs
+      - general_venv:/app/.venv
+    command: >
+      uv run celery -A celery_worker worker
+      --hostname=s3@%h
+      --loglevel=${CELERY_LOG_LEVEL:-info}
+      --concurrency=${CELERY_S3_CONCURRENCY:-3}
+      --pool=prefork
+      --max-tasks-per-child=${CELERY_S3_MAX_TASKS_PER_CHILD:-200}
+      --max-memory-per-child=${CELERY_S3_MAX_MEMORY_PER_CHILD_KB:-300000}
+      --prefetch-multiplier=1
+      -Ofair
+      -Q s3_sync
     restart: on-failure:5
 
   celery-beat:

@@ -49,6 +49,10 @@ Publish a versioned codebook, examples and calibration cases before collecting s
 
 ### Fast disc and cup review
 
+Offer two ways to draw the same editable closed contour. With a mouse, place a few points around the boundary and preview a smooth curve through them. Click the first point or choose Close to finish. Drag, insert or remove points, and add closely spaced points to preserve a notch. With Apple Pencil, trace the outline continuously or in connected strokes. Show a thin live preview. Lifting the pen pauses drawing. Snap nearby endpoints together with visible feedback and ask before bridging a gap. Either input can switch to point editing without retracing.
+
+Keep stroke width independent of pressure. In pen-only drawing mode reserve fingers for navigation and ignore stray contacts during a stroke. Preserve the source trace and preview conservative smoothing. Allow comparison with the unsmoothed trace, reject self-intersections and rasterise the confirmed path in native image coordinates. Test the same contour across zoom, pan, rotation, undo and reload using a desktop mouse and a physical iPad with Pencil.
+
 Open a magnified view centred on the disc with a margin of surrounding retina. Keep a full-image reset. Show thin, contrasting, labelled outlines by default. Hold Space or press a visible control to compare with the clean photograph. Toggle disc, cup or both at the same zoom. Lock the inactive layer. A reader reviewing their own draft sees only that attempt, including on repeats.
 
 Confirm disc and cup separately. For a small error, drag the contour locally or mark two anchors and trace the corrected arc. Highlight the segment being replaced before applying it. Preserve the rest of the contour and the other structure. Provide brush add/erase for raster masks, undo, redo, reset, redraw and keyboard or touch alternatives. Flag a cup extending outside the disc for correction or documented review without silently clipping it. Recheck the axis after disc changes. Save the draft before navigating away.

@@ -59,6 +59,20 @@ Confirm disc and cup separately. For a small error, drag the contour locally or 
 
 In expert review only, use the same viewport to cycle independent outlines, show disputed boundary segments and jump directly to the next difference. Permit choosing the disc from one submission and the cup from another, then revalidate the pair. Save the result as a new reference revision. Compare time per reviewed image, full redraw rate and residual discrepancies in the pilot.
 
+### Optional drawing assistance
+
+For magnetic tracing, preview the proposed edge between mouse anchors or within a narrow corridor around a pen stroke. Lowering the edge threshold admits weaker edges. The search radius independently limits how far a path can move. Freeze accepted arcs. Recompute only the selected arc on request, offer a manual bypass and keep undo available. Compare [Cornerstone3D Livewire](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/tools/src/tools/annotation/LivewireContourTool.ts) and [OpenCV Intelligent Scissors](https://github.com/opencv/opencv/blob/4.x/modules/imgproc/include/opencv2/imgproc/segmentation.hpp).
+
+For superpixel painting, partition the visible region into small similar areas. Preview the region under the pointer, drag to add or subtract, then split or correct an imperfect boundary with a freehand tool. Changing granularity must preserve committed pixels. The [archived JS Segment Annotator](https://github.com/kyamagu/js-segment-annotator) illustrates this interaction. Store native masks, accepted curves and assistance metadata independently of the rendering library. Test both aids before enabling them in a reading protocol.
+
+### Versioned terminology
+
+Keep a stable local identifier for each question, answer, finding, site, mask class and measurement. In the protocol builder, offer reviewed mappings with scheme, code, display, version, method, laterality, units, reviewer and mapping status. Pin the mapping revision with the protocol and export it with the readings. Leave uncertain matches explicitly unmapped. Graders use familiar labels.
+
+For [DICOM CID 4281](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/sect_cid_4281.html), distinguish DCM 131256 (cup to disc area ratio), 131257 (vertical ratio) and 131258 (horizontal ratio). Preserve the actual measurement convention. Never substitute an oblique major-axis measurement for vertical. Use physical area only with validated calibration. LOINC 71484-0 and 71485-7 specify left and right ophthalmoscopic cup-disc ratio respectively. They are not automatic equivalents for photographic measurements.
+
+Check persistence of tracking identifiers, finding and site codes from `utils/feature_geometry.py` through storage and export. For [DICOM segmentation](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.20.4.html), map the segmented property category, type and appropriate anatomy separately. Metadata alone does not constitute a DICOM SEG or structured report. Require valid source references, conformance and independent round-trip checks before claiming either format.
+
 ### Disc long-axis contract
 
 Derive the proposal from the reader's own completed disc contour, including contours extracted from brush masks. Fit an ellipse in source pixel coordinates, accounting for display transforms. Draw the major diameter through the fitted centre and clip to the disc contour. Allow endpoint adjustments at any zoom and keyboard adjustment. Keep the mask unchanged. A fragmented, degenerate or nearly circular contour may lack a stable axis. Offer manual placement or cannot assess without inventing an orientation.

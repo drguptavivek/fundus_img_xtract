@@ -3323,3 +3323,6 @@ from project_sync.models import ProjectSyncGrant  # noqa: E402,F401
 from job_history.models import ArchivedJob  # noqa: E402,F401
 from encounter_sets.exclusion.models import EncounterExclusion, EncounterExclusionRequest, EncounterExclusionRow, EncounterExclusionTombstone  # noqa: E402,F401
 from object_storage.models import ProjectStorageConfig, ProjectStorageConfigEvent  # noqa: E402,F401
+
+# Register research tables without coupling clinical writes to research services.
+from annotation_studies import models as _annotation_study_models  # noqa: E402,F401

@@ -2,7 +2,11 @@
 
 ## Retinal annotation studies — 26 December 2026
 
-Planning only. Read the [workflow](docs/04-Grade/annotation_studies.md), [implementation sequence](docs/04-Grade/annotation_studies_implementation.md) and [model plan](docs/04-Grade/annotation_model_plan.md). Run `bd show fundus_img_xtract-tgkp` and `bd ready`. Suffixes below refer to children of that epic. The standalone prototype (.23) was cancelled. This supersedes the shared PPA boundary approach in 4b6efa1c. No new application endpoints, migrations, training or deployment are part of this handoff.
+The preceding session was planning only. Read the [workflow](docs/04-Grade/annotation_studies.md), [implementation sequence](docs/04-Grade/annotation_studies_implementation.md) and [model plan](docs/04-Grade/annotation_model_plan.md). Run `bd show fundus_img_xtract-tgkp` and `bd ready`. Suffixes below refer to children of that epic. The standalone prototype (.23) was cancelled. This supersedes the shared PPA boundary approach in 4b6efa1c. The original handoff prepared the work without application changes, training or deployment.
+
+### Synthetic P02 implementation
+
+The first short read is implemented and disabled by default. The [API and fixture guide](docs/API/annotation_studies/README.md) describes how to run it on test-db. It covers a single approved local EncounterSet photograph, an isolated ungradable draft and locked submission. Compose passed 90 targeted tests, including source and peer denial, stale drafts, concurrent retries, clinical regression checks and the migration round trip. Remidio logs still showed per-item failures. Live browser and touch checks, broader source coverage, study creation and the complete reader and curator workflows remain open. See the [access map](docs/04-Grade/annotation_study_access.md) and [Stage N evidence register](docs/04-Grade/annotation_research_sources.md).
 
 ### First working increment
 

@@ -1,0 +1,61 @@
+{% from "_forms.html" import csrf_field %}
+{% set draft_url = url_for("fundus_api.annotation_study_draft", assignment_id=workspace.assignment_id) %}
+<section id="study-questionnaire" aria-label="Questionnaire">
+  {% if errors %}
+    <div class="alert alert-danger" role="alert" tabindex="-1" data-study-error>
+      <ul class="mb-0">
+      {% for id, error in errors.items() %}
+        <li>{{ error }}</li>
+      {% endfor %}
+      </ul>
+      {% if "attempt" in errors %}
+        <a href="{{ url_for('annotation_study_pages.annotation_study_read', assignment_id=workspace.assignment_id) }}" target="_blank" rel="noopener">Open saved reading in a new tab</a>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if workspace.receipt %}
+    <p role="status" class="alert alert-success" tabindex="-1" data-study-result>Reading submitted.</p>
+  {% else %}
+    <form method="post" action="{{ draft_url }}" hx-put="{{ draft_url }}" hx-target="#study-questionnaire" hx-swap="outerHTML"
+          hx-sync="closest form:drop" hx-disabled-elt="#study-answer-fields" autocomplete="off">
+      {{ csrf_field() }}
+      <input type="hidden" name="version" value="{{ version }}">
+      <input type="hidden" name="idempotency_key" value="{{ key }}">
+      <fieldset id="study-answer-fields">
+        <legend class="visually-hidden">Photograph reading</legend>
+        {% for question in questions %}
+          {% set value = answers.get(question.id) %}
+          <fieldset class="mb-3" {% if question.id in errors %}aria-describedby="{{ question.id }}-error"{% endif %}>
+            <legend class="h6">{{ question.label }}</legend>
+            {% if question.response_type == "text" %}
+              <label class="visually-hidden" for="{{ question.id }}">{{ question.label }}</label>
+              <textarea class="form-control" name="{{ question.id }}" id="{{ question.id }}" maxlength="500">{{ value or "" }}</textarea>
+            {% else %}
+              {% for option in question.options %}
+                <div class="form-check">
+                  <input class="form-check-input" id="{{ question.id }}-{{ option.id }}" name="{{ question.id }}"
+                         type="{{ 'checkbox' if question.response_type == 'multiple' else 'radio' }}" value="{{ option.id }}"
+                         {% if value == option.id or (value is iterable and value is not string and option.id in value) %}checked{% endif %}
+                         {% if question.id in ("gradability", "ungradable_reasons") %}
+                         hx-put="{{ draft_url }}" hx-trigger="change"
+                         {% endif %}>
+                  <label class="form-check-label" for="{{ question.id }}-{{ option.id }}">{{ option.label }}</label>
+                </div>
+              {% endfor %}
+            {% endif %}
+            {% if question.id in errors %}
+              <p class="text-danger" id="{{ question.id }}-error">{{ errors[question.id] }}</p>
+            {% endif %}
+          </fieldset>
+        {% endfor %}
+        <button id="study-save" type="submit" class="btn btn-outline-primary">Save draft</button>
+        <button id="study-submit" type="button" class="btn btn-primary" hx-post="{{ url_for('fundus_api.annotation_study_submit', assignment_id=workspace.assignment_id) }}">
+          Submit reading
+        </button>
+      </fieldset>
+      <p class="small text-body-secondary mt-2 mb-0" role="status">
+        {% if version and not errors %}Draft saved.{% endif %}
+      </p>
+    </form>
+  {% endif %}
+</section>

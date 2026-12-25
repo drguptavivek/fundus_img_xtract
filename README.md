@@ -327,6 +327,9 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 - [Annotation studies and reference datasets](docs/04-Grade/annotation_studies.md) — Proposed research workflow for independent readings, repeat grading, adjudication and release
 - [Annotation studies implementation plan](docs/04-Grade/annotation_studies_implementation.md) — Ordered changes, test fixtures, dependency graph and pilot gates
 - [Retinal model and data plan](docs/04-Grade/annotation_model_plan.md) — Image quality, optic disc centring, localisation and AMD64 CPU evaluation
+- [Annotation study access map](docs/04-Grade/annotation_study_access.md) — Project, lab, assignment and media checks
+- [Synthetic annotation study API](docs/API/annotation_studies/README.md) — P02 assignment, draft and submission
+- [Retinal research evidence register](docs/04-Grade/annotation_research_sources.md) — Provenance and clearance status
 - [Dual Grading Workflow](docs/04-Grade/dual_grading.md) - Updated with current implementation details
 - [Comprehensive Dual Grading System](docs/04-Grade/comprehensive_dual_grading_system.md) - Three-tier grading plus linked EncounterSet package, revision, arbitration, and rebuild rules
 - [Dual Grading Implementation Details](docs/04-Grade/dual_grading_flow.md) - Technical implementation guide

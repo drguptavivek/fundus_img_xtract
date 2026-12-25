@@ -148,6 +148,7 @@ def _configure_base_settings(app: Flask) -> None:
         "PROJECT_SYNC_ENABLED",
         os.environ.get("PROJECT_SYNC_ENABLED", "0").strip().lower() in {"1", "true", "yes"},
     )
+    app.config.setdefault("ANNOTATION_STUDIES_SYNTHETIC_PROJECT_ID", os.environ.get("ANNOTATION_STUDIES_SYNTHETIC_PROJECT_ID"))
     app.config.setdefault("PROJECT_SYNC_GRANT_DAYS", int(os.environ.get("PROJECT_SYNC_GRANT_DAYS", "90")))
     app.config.setdefault(
         "PROJECT_SYNC_EMAIL_TOKEN_HOURS", int(os.environ.get("PROJECT_SYNC_EMAIL_TOKEN_HOURS", "24"))
@@ -646,6 +647,7 @@ def _register_blueprints(app: Flask) -> None:
     from admin.rate_limit_admin import rate_limit_admin_bp
     from dashboard import dashboard_bp
     from api import api_bp
+    from api.annotation_studies import study_read_pages
     from api.mobile import mobile_api_bp
     from api.sync import project_sync_api_bp
     from project_sync.routes import bp as project_sync_pages_bp
@@ -689,6 +691,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(rate_limit_admin_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(study_read_pages)
     csrf.exempt(mobile_api_bp)
     app.register_blueprint(mobile_api_bp)
     csrf.exempt(project_sync_api_bp)

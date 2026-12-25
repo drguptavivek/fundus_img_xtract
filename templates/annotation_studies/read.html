@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Synthetic annotation read{% endblock %}
+{% block content %}
+<main hx-history="false">
+  <h1 class="h3">{{ protocol.title }}</h1>
+  <p>{{ protocol.instructions }}</p>
+  <noscript><p>Enable JavaScript to save or submit this reading.</p></noscript>
+  <div class="row g-4">
+    <div class="col-lg-7">
+      <img class="img-fluid rounded" alt="Synthetic fundus photograph for this assignment"
+           src="{{ url_for('fundus_api.annotation_study_photo', assignment_id=workspace.assignment_id) }}">
+    </div>
+    <div class="col-lg-5">
+      {% include "annotation_studies/_questionnaire.html" %}
+    </div>
+  </div>
+</main>
+{% endblock %}
+{% block page_scripts %}
+  {{ super() }}
+  <script src="{{ url_for('static', filename='js/htmx.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/annotation-study-read.js') }}"></script>
+{% endblock %}

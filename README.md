@@ -324,6 +324,7 @@ Quick commands: [DOCKER-QUICKCMDS.MD](DOCKER-QUICKCMDS.MD)
 
 
 ### Grading System (`docs/04-Grade/`)
+- [Annotation studies and reference datasets](docs/04-Grade/annotation_studies.md) — Proposed research workflow for independent readings, repeat grading, adjudication and release
 - [Dual Grading Workflow](docs/04-Grade/dual_grading.md) - Updated with current implementation details
 - [Comprehensive Dual Grading System](docs/04-Grade/comprehensive_dual_grading_system.md) - Three-tier grading plus linked EncounterSet package, revision, arbitration, and rebuild rules
 - [Dual Grading Implementation Details](docs/04-Grade/dual_grading_flow.md) - Technical implementation guide

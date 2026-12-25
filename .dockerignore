@@ -51,3 +51,6 @@ docs/
 !docs/__init__.py
 !docs/api.md
 !docs/README.md
+
+# Keep research collections out of application builds
+private/retinal_datasets/

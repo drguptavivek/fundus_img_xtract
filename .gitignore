@@ -137,3 +137,6 @@ docs/16-NewFeature/Remedio_dashboard_integration/mail_text.txt
 docs/16-NewFeature/Remedio_dashboard_integration/probe_outputs/
 backups/
 iitk-api/*.pdf
+
+# Local retinal training data and indices
+/private/retinal_datasets/

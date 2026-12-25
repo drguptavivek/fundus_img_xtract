@@ -2,6 +2,8 @@
 
 Design specification for Beads epic `fundus_img_xtract-tgkp`. This describes proposed functionality. It does not change the current clinical grading workflow.
 
+See the [implementation plan](annotation_studies_implementation.md) for sequencing and acceptance checks. The standalone contour prototype was cancelled. Build in the existing application.
+
 The unit of work is **one reader completing every applicable section for one image**. A primary reader, the same reader returning for a masked repeat, and an adjudicator each produce separate records. Clinical grades and AI results can identify candidates but never populate a new reader's answers.
 
 ## From project to reading queue
@@ -78,11 +80,11 @@ Store source-coordinate anchors, segment types, handles and closure alongside th
 
 ### Peripapillary atrophy on colour photographs
 
-Record photographic alpha and beta appearance independently as present, absent, uncertain or cannot assess. Record confidence in the boundary separately. Use nasal and temporal answers as preliminary observations and reconcile them with location after disc tracing. Do not require a complete ring. A clinically visible region with an indistinct boundary may be left unsegmented with a reason.
+Record photographic alpha and beta appearance independently as present, absent, uncertain or cannot assess. Retain the nasal and temporal questions in the feature matrix. Capture subtype and location in the same section, with confidence and an explicit reason when localisation is impossible. Use only verified laterality and orientation for anatomical interpretation.
 
-For a beta-appearing crescent adjacent to the confirmed disc, select its two ends on the margin, choose the shared disc arc and trace the outer border. Preview the filled region. For an adjacent alpha zone, reuse the relevant part of the beta outer border and trace the outer pigment change. Where beta is absent, alpha can follow the disc-side boundary. Allow independent closed contours for disconnected patches, multiple sectors, full annuli with holes, and explicit ignored or unclassifiable regions. Never force alpha to surround beta. Keep shared boundaries aligned and flag affected regions for review after a parent contour changes.
+For each present zone, select **brush or box** and mark one or more regions. Permit partial brush strokes, add, erase, box resize, undo and removal. No disc tracing prerequisite, shared arcs or mandatory ring segmentation. Do not infer area, width, angular coverage or zone-to-disc ratio from localisation marks. Keep the original marks and their type through review and export. Refer conflicting answers and unmatched or mixed representations to expert review.
 
-Keep disc, alpha and beta masks separate and check for unintended overlap. Decide how the scleral ring is handled in the published codebook. Do not label the ring alone as definite beta atrophy. Preserve the photographic beta appearance separately from OCT-defined beta and gamma. Derive nasal and temporal extent only with verified eye and image orientation. Report pixel areas and zone-to-disc area ratios, with independent expert review of disputed presence, extent or boundaries.
+Decide how the scleral ring is handled in the published codebook. Do not label the ring alone as definite beta atrophy. Preserve the photographic beta appearance separately from OCT-defined beta and gamma.
 
 Method references include [OHTS photographic grading](https://www.aaojournal.org/article/S0161-6420%2814%2900672-1/fulltext) and [OCT distinction of beta and gamma](https://pubmed.ncbi.nlm.nih.gov/23462744/).
 

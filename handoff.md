@@ -1,5 +1,26 @@
 # Fresh-session handoff
 
+## Retinal annotation studies — 26 December 2026
+
+Planning only. Read the [workflow](docs/04-Grade/annotation_studies.md), [implementation sequence](docs/04-Grade/annotation_studies_implementation.md) and [model plan](docs/04-Grade/annotation_model_plan.md). Run `bd show fundus_img_xtract-tgkp` and `bd ready`. Suffixes below refer to children of that epic. The standalone prototype (.23) was cancelled. This supersedes the shared PPA boundary approach in 4b6efa1c. No new application endpoints, migrations, training or deployment are part of this handoff.
+
+### First working increment
+
+1. Begin with A1 (.1) and B1 (.2). Map actual permissions at project, lab and media level and define a frozen glaucoma questionnaire against the synthetic cases P01–P07. Agree on one media DTO, original pixel coordinates and protocol version before splitting work. Serialise migrations.
+2. Follow A–C (.1, .2, .6, first part of .8). Prove one authorised synthetic photograph can be opened, marked ungradable with a reason, saved, resumed and submitted exactly once. Test revocation, stale writes, denied second-reader access to the first response and unchanged clinical grades. Stop if any isolation check fails.
+3. Build the HTMX curator wizard in D–G and the complete read in H–I against these contracts. Preserve the image that supplied selection evidence when a sharper sibling wins. Group both eyes, visits and derivatives by patient before splitting. Lock the holdout before model selection. Keep uncertain linkage out of automatic splits.
+4. Use brush or box for alpha and beta PPA (.22). Reserve editable curves for disc and cup. Propose the disc long axis from the contour and allow adjustment or abstention. Retain each entire reading. J–L add concealed repeats excluded from voting, non-blind expert adjudication and an independently versioned reference release. Confirm the feature list, gradability rules, repeat rate and delay, agreement tolerances and release criteria before the pilot. Do not force the examples into twelve fields.
+
+Run the baseline commands in the implementation plan inside the Compose workflow. Use only test-db for database tests. Never restart web without approval. Recheck stack health before starting work, including the previously failing Remidio sync. The local embedded Beads store differs from the tracked export. Review every export for unrelated changes before staging.
+
+### Independent data and model work
+
+Start N (.24) with provenance and terms review while manual reading progresses. Use only cleared inputs for O (.25). Benchmark blur on the retinal interior with a separate human-labelled calibration set (i88v), capture centring (.26) and localisation (.27). Validate on native AMD64 CPUs in shadow mode before enabling worker results (.15, .28). No threshold or pretrained model has been approved for automatic exclusion.
+
+Download issue `fundus_img_xtract-1t2q` stays open. On this Mac, inspect `private/retinal_datasets/index.csv`, then each collection's `index.csv` and available `members.csv`. Git and Docker exclude the directory. At 03:39 local time eight dataset packages and the RETFound-CFP checkpoint were verified. STARE, IDRiD, Bajwa and EyeDisease were incomplete. The live index supersedes this snapshot. The checkpoint hash matched the pinned publisher file. It has not been loaded. Mirror availability and successful integrity checks do not establish training rights.
+
+The local job `local.fundus.research-downloads-1t2q` checks earlier transfers, retries partial downloads and rebuilds indexes. Inspect `background.log` and `background-errors.log` there. Check `launchctl list local.fundus.research-downloads-1t2q` before resuming after logout. Only if the job and original transfers are inactive and files remain incomplete, run `uv run --offline --no-project python catalog.py --background` from the private directory on that Mac. Keep the local helper, logs, archives and credentials out of Git. Close the issue after reconciling expected file counts, integrity failures and any remaining access restrictions.
+
 ## DuckDB project export — checked 2026-10-29
 
 State: committed on 2026-10-17 (`a879d821`, dependency `9c9d7b5d`) and present on main and

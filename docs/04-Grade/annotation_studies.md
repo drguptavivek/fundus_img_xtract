@@ -59,6 +59,23 @@ Confirm disc and cup separately. For a small error, drag the contour locally or 
 
 In expert review only, use the same viewport to cycle independent outlines, show disputed boundary segments and jump directly to the next difference. Permit choosing the disc from one submission and the cup from another, then revalidate the pair. Save the result as a new reference revision. Compare time per reviewed image, full redraw rate and residual discrepancies in the pilot.
 
+### Point and segment editing for disc and cup
+
+Use the same editing controls for either outline. Select the active layer explicitly. Start with points, a traced outline or an adjustable ellipse converted to an editable path. Keep straight and curved segments together in one closed path. Reuse the existing polygon editor's hit testing and point interactions where possible.
+
+| Selection | Grader action | Result |
+| --- | --- | --- |
+| One anchor | Drag it or nudge with arrow keys | Move that point and its handles, affecting only the adjoining segments. |
+| Path between anchors | Tap or click Add point on the boundary | Insert an anchor exactly on the path without changing its shape. Split a cubic segment at the selected position. |
+| One anchor | Delete point | Preview the join between its neighbours. Prevent collapse of the outline or a self-intersection. |
+| Curved segment | Drag the curve or adjust its tangent handles | Change local curvature with endpoints fixed. Use linked handles for smooth joins and independent handles for corners or notches. |
+| Two anchors | Select an arc, then Straighten | Highlight the chosen route around the closed outline. Allow switching to the other arc. Replace only the confirmed arc and its intermediate points with one straight line. |
+| Straight segment | Choose Curve and bend it | Preserve both endpoints. Undo restores the exact earlier geometry, including removed points. |
+
+For example, to correct a small cup margin, add an anchor on each side of the error, select the intervening arc and straighten or bend it. Preserve the opposite arc, even when the selection crosses the closing point. Keep controls accessible via visible buttons without keyboard modifiers. Provide preview, cancel and single-step undo for each operation.
+
+Store source-coordinate anchors, segment types, handles and closure alongside the derived mask. Do not reconstruct editable curves from the raster mask after reload. Check mask alignment, cup containment and axis validity on commit. Test insertion without shape change, deletion at the closing point, mixed line and curve round trips and isolation of the inactive layer.
+
 ### Optional drawing assistance
 
 For magnetic tracing, preview the proposed edge between mouse anchors or within a narrow corridor around a pen stroke. Lowering the edge threshold admits weaker edges. The search radius independently limits how far a path can move. Freeze accepted arcs. Recompute only the selected arc on request, offer a manual bypass and keep undo available. Compare [Cornerstone3D Livewire](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/tools/src/tools/annotation/LivewireContourTool.ts) and [OpenCV Intelligent Scissors](https://github.com/opencv/opencv/blob/4.x/modules/imgproc/include/opencv2/imgproc/segmentation.hpp).

@@ -76,6 +76,16 @@ For example, to correct a small cup margin, add an anchor on each side of the er
 
 Store source-coordinate anchors, segment types, handles and closure alongside the derived mask. Do not reconstruct editable curves from the raster mask after reload. Check mask alignment, cup containment and axis validity on commit. Test insertion without shape change, deletion at the closing point, mixed line and curve round trips and isolation of the inactive layer.
 
+### Peripapillary atrophy on colour photographs
+
+Record photographic alpha and beta appearance independently as present, absent, uncertain or cannot assess. Record confidence in the boundary separately. Use nasal and temporal answers as preliminary observations and reconcile them with location after disc tracing. Do not require a complete ring. A clinically visible region with an indistinct boundary may be left unsegmented with a reason.
+
+For a beta-appearing crescent adjacent to the confirmed disc, select its two ends on the margin, choose the shared disc arc and trace the outer border. Preview the filled region. For an adjacent alpha zone, reuse the relevant part of the beta outer border and trace the outer pigment change. Where beta is absent, alpha can follow the disc-side boundary. Allow independent closed contours for disconnected patches, multiple sectors, full annuli with holes, and explicit ignored or unclassifiable regions. Never force alpha to surround beta. Keep shared boundaries aligned and flag affected regions for review after a parent contour changes.
+
+Keep disc, alpha and beta masks separate and check for unintended overlap. Decide how the scleral ring is handled in the published codebook. Do not label the ring alone as definite beta atrophy. Preserve the photographic beta appearance separately from OCT-defined beta and gamma. Derive nasal and temporal extent only with verified eye and image orientation. Report pixel areas and zone-to-disc area ratios, with independent expert review of disputed presence, extent or boundaries.
+
+Method references include [OHTS photographic grading](https://www.aaojournal.org/article/S0161-6420%2814%2900672-1/fulltext) and [OCT distinction of beta and gamma](https://pubmed.ncbi.nlm.nih.gov/23462744/).
+
 ### Optional drawing assistance
 
 For magnetic tracing, preview the proposed edge between mouse anchors or within a narrow corridor around a pen stroke. Lowering the edge threshold admits weaker edges. The search radius independently limits how far a path can move. Freeze accepted arcs. Recompute only the selected arc on request, offer a manual bypass and keep undo available. Compare [Cornerstone3D Livewire](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/tools/src/tools/annotation/LivewireContourTool.ts) and [OpenCV Intelligent Scissors](https://github.com/opencv/opencv/blob/4.x/modules/imgproc/include/opencv2/imgproc/segmentation.hpp).

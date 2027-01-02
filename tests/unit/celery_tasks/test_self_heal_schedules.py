@@ -1,4 +1,5 @@
 import importlib.util
+from contextlib import nullcontext
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -180,3 +181,47 @@ def test_wai_resume_checks_worker_and_broker_ownership(monkeypatch, inspection_f
         resume.assert_not_called()
     else:
         resume.assert_called_once_with(job_token="abandoned", delivery_priority=9)
+
+
+def test_wai_recent_encounters_use_image_ingestion_time(db_session, monkeypatch):
+    from models import EncounterSetImage, PatientEncounters, Project
+    from remote_inference import self_heal_service as svc
+
+    project = Project(title="WAI scan", code="WAI_SCAN", active=True)
+    other_project = Project(title="Other", code="WAI_OTHER", active=True)
+    db_session.add_all([project, other_project])
+    db_session.flush()
+    through = utcnow()
+    cutoff = through - timedelta(days=2)
+
+    def add_encounter(owner, image_times, *, is_set_based=True):
+        encounter = PatientEncounters(
+            name="Test", patient_id="WAI-1", capture_date="2024-01-01",
+            capture_date_dt=date(2024, 1, 1), project_id=owner.id, is_set_based=is_set_based,
+        )
+        db_session.add(encounter)
+        db_session.flush()
+        db_session.add_all(
+            EncounterSetImage(
+                patient_encounter_id=encounter.id, spatial_position=position,
+                original_filename="image.jpg", folder_rel="test", created_at=created_at,
+            )
+            for position, created_at in enumerate(image_times, start=1)
+        )
+        return encounter
+
+    first = add_encounter(project, [cutoff, through])
+    second = add_encounter(project, [through])
+    add_encounter(project, [cutoff - timedelta(seconds=1), through + timedelta(seconds=1)])
+    add_encounter(project, [])
+    add_encounter(project, [through], is_set_based=False)
+    add_encounter(other_project, [through])
+    db_session.flush()
+    monkeypatch.setattr(svc, "transaction_scope", lambda: nullcontext(db_session))
+
+    def scan(after_id, limit):
+        return svc.recent_encounters({project.id}, cutoff=cutoff, through=through, after_id=after_id, limit=limit)
+
+    assert scan(0, 10) == [(first.id, project.id), (second.id, project.id)]
+    assert scan(0, 1) == [(first.id, project.id)]
+    assert scan(first.id, 1) == [(second.id, project.id)]

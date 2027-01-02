@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from auth.utils import utcnow
 from db_transaction_manager import transaction_scope
-from models import Job, PatientEncounters
+from models import EncounterSetImage, Job, PatientEncounters
 from remote_inference.batch_recovery import broker_snapshot, worker_snapshot
 from remote_inference.job_service import (
     WADHWANI_ENCOUNTER_SET_JOB_TYPE,
@@ -95,8 +95,11 @@ def recent_encounters(
             .where(
                 PatientEncounters.project_id.in_(project_ids),
                 PatientEncounters.is_set_based.is_(True),
-                PatientEncounters.created_at >= cutoff,
-                PatientEncounters.created_at <= through,
+                # Use local image ingestion time so recently imported older exams are eligible.
+                PatientEncounters.encounter_set_images.any(
+                    (EncounterSetImage.created_at >= cutoff)
+                    & (EncounterSetImage.created_at <= through)
+                ),
                 PatientEncounters.id > after_id,
             )
             .order_by(PatientEncounters.id)

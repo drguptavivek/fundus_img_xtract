@@ -108,13 +108,6 @@ def build_package(db, scope, path: str | Path, *, project_code: str, project_tit
         raise FileExistsError(path)
     encounters = tables.load_encounters(db, scope)
     ctx = tables.BuildContext(db, scope, encounters, tables.collect_media(db, scope, encounters))
-    built = {"encounters": tables.encounter_rows(ctx), "images": tables.image_rows(ctx)}
-    for stage in STAGES:
-        built.update(stage.build(ctx))
-    missing = {table.name for table in TABLES} ^ set(built)
-    if missing:
-        raise RuntimeError(f"stage output does not match the schema: {sorted(missing)}")
-    counts = {name: len(rows) for name, rows in built.items()}
     manifest = [
         ("schema_version", SCHEMA_VERSION),
         ("duckdb_version", duckdb.__version__),
@@ -125,7 +118,6 @@ def build_package(db, scope, path: str | Path, *, project_code: str, project_tit
         ("project_title", project_title),
         ("lab_unit_ids", ",".join(str(i) for i in sorted(scope.lab_unit_ids))),
         ("identifier_lab_unit_ids", ",".join(str(i) for i in sorted(scope.pii_lab_unit_ids))),
-        *((f"rows_{name}", str(count)) for name, count in counts.items()),
     ]
     dictionary = []
     for table in TABLES + PACKAGE_TABLES:
@@ -137,10 +129,24 @@ def build_package(db, scope, path: str | Path, *, project_code: str, project_tit
             for c in table.columns
         )
     workdir = Path(tempfile.mkdtemp(prefix="export_load_", dir=path.parent))
-    con = duckdb.connect(str(path))
+    con = duckdb.connect(str(path), config={"threads": 1, "memory_limit": "256MB"})
+    counts = {}
+    export_tables = {table.name: table for table in TABLES}
+
+    def insert_stage(rows_by_table):
+        for name, rows in rows_by_table.items():
+            _insert(con, export_tables[name], rows, workdir)
+            counts[name] = len(rows)
+
     try:
-        for table in TABLES:
-            _insert(con, table, built[table.name], workdir)
+        insert_stage({"encounters": tables.encounter_rows(ctx)})
+        insert_stage({"images": tables.image_rows(ctx)})
+        for stage in STAGES:
+            insert_stage(stage.build(ctx))
+        missing = export_tables.keys() - counts.keys()
+        if missing:
+            raise RuntimeError(f"stage output is missing tables: {sorted(missing)}")
+        manifest.extend((f"rows_{name}", str(count)) for name, count in counts.items())
         for source, key, dest in _TYPED_METADATA:
             extra, error = _typed_metadata(con, source, key, dest)
             dictionary.extend(extra)

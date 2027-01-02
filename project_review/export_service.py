@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from math import isinf, isnan
 from pathlib import Path
 from typing import Any, Mapping
 
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from zipfile import ZIP_DEFLATED, ZipFile
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import selectinload
@@ -161,6 +164,7 @@ def run_project_export_job(job_token: str, request_data: dict[str, Any]) -> None
                     wai_tables=wai_tables,
                 )
                 if request_data.get("sync_grant_uuid"):
+                    del encounters, images, tasks, wai_tables
                     _write_sync_duckdb(db, request.project_id, allowed_labs, grant_pii_labs, export_dir)
             else:
                 categories = (
@@ -630,7 +634,36 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
     for task in tasks:
         encounter_id = task.patient_encounter_id or task.encounter_set_image.patient_encounter_id
         tasks_by_encounter.setdefault(encounter_id, []).append(task)
-    encounter_rows, image_rows, task_rows, grade_rows, final_rows = [], [], [], [], []
+    workbook = Workbook(write_only=True)
+    headers_by_sheet = {}
+
+    def append_row(sheet, row):
+        if sheet.title not in headers_by_sheet:
+            headers_by_sheet[sheet.title] = tuple(row)
+            sheet.append(tuple(row))
+        cells = []
+        for key in headers_by_sheet[sheet.title]:
+            value = row.get(key)
+            if isinstance(value, float):
+                if isnan(value):
+                    value = None
+                elif isinf(value):
+                    value = str(value)
+            if isinstance(value, (dict, list, tuple)):
+                value = str(value)
+            if isinstance(value, date):
+                cell = WriteOnlyCell(sheet, value=value)
+                cell.number_format = "YYYY-MM-DD HH:MM:SS" if isinstance(value, datetime) else "YYYY-MM-DD"
+                value = cell
+            cells.append(value)
+        sheet.append(cells)
+
+    encounter_sheet = workbook.create_sheet("Encounters")
+    image_sheet = workbook.create_sheet("Images")
+    task_sheet = workbook.create_sheet("Tasks")
+    grade_sheet = workbook.create_sheet("Grade Submissions")
+    final_sheet = workbook.create_sheet("Final Grades")
+    encounter_uuids = {encounter.id: encounter.uuid for encounter in encounters}
     for encounter in encounters:
         encounter_tasks = tasks_by_encounter.get(encounter.id, [])
         encounter_grades = [grade for task in encounter_tasks for grade in task.grades]
@@ -652,15 +685,15 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
             header: _xlsx_value(metadata_values.get(header, ""))
             for header in metadata_headers
         })
-        encounter_rows.append(encounter_row)
+        append_row(encounter_sheet, encounter_row)
     for image in images:
         gaze_position = _first_image_meta(image, "gaze_position", "strabismus_gaze_position", "gaze")
         centering = (
             _first_image_meta(image, "focus", "fundus_image_view", "fundus_field", "field", "image_segment", "centering")
             or gaze_position
         )
-        image_rows.append({
-            "encounter_uuid": next(item.uuid for item in encounters if item.id == image.patient_encounter_id),
+        append_row(image_sheet, {
+            "encounter_uuid": encounter_uuids[image.patient_encounter_id],
             "image_uuid": image.uuid,
             "exported_filename": _export_filename(image),
             "spatial_position": image.spatial_position,
@@ -674,9 +707,9 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
         })
     for task in tasks:
         encounter_id = task.patient_encounter_id or task.encounter_set_image.patient_encounter_id
-        encounter_uuid = next(item.uuid for item in encounters if item.id == encounter_id)
+        encounter_uuid = encounter_uuids[encounter_id]
         image_uuid = task.encounter_set_image.uuid if task.encounter_set_image else None
-        task_rows.append({
+        append_row(task_sheet, {
             "encounter_uuid": encounter_uuid,
             "task_uuid": task.uuid,
             "image_uuid": image_uuid,
@@ -690,7 +723,7 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
         })
         for grade in sorted(task.grades, key=lambda item: item.id):
             annotation_count = len(grade.feature_geometry_json.get("items", [])) if isinstance(grade.feature_geometry_json, dict) else 0
-            grade_rows.append({
+            append_row(grade_sheet, {
                 "encounter_uuid": encounter_uuid,
                 "task_uuid": task.uuid,
                 "image_uuid": image_uuid,
@@ -703,7 +736,7 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
                 "submitted_at_utc": grade.updated_at.isoformat() if grade.updated_at else None,
                 "time_taken_seconds": grade.time_taken,
             })
-        final_rows.append({
+        append_row(final_sheet, {
             "encounter_uuid": encounter_uuid,
             "task_uuid": task.uuid,
             "image_uuid": image_uuid,
@@ -725,15 +758,15 @@ def _write_workbook(path: Path, encounters, images, tasks, wai_tables=None) -> N
                 if task.consensus and task.consensus.decided_at else None
             ),
         })
-    sheets = [
-        ("Encounters", encounter_rows), ("Images", image_rows), ("Tasks", task_rows),
-        ("Grade Submissions", grade_rows), ("Final Grades", final_rows),
-    ]
-    if wai_tables is not None:
-        sheets += list(wai_tables.items())
-    with pd.ExcelWriter(path, engine="openpyxl") as writer:
-        for sheet, rows in sheets:
-            pd.DataFrame(rows).to_excel(writer, sheet_name=sheet, index=False)
+    for title, rows in (wai_tables or {}).items():
+        sheet = workbook.create_sheet(title)
+        headers = tuple(dict.fromkeys(key for row in rows for key in row))
+        if headers:
+            headers_by_sheet[title] = headers
+            sheet.append(headers)
+            for row in rows:
+                append_row(sheet, row)
+    workbook.save(path)
 
 
 def _write_image_bundle(export_dir: Path, encounters, images, tasks, result_categories=None) -> None:
